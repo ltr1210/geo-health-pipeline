@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geo-health-pipeline"
+version = "0.1.0"
+description = "Research prototype for GEO rewriting and retrieval-grounded evaluation"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+geo-pipeline = "geo_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
