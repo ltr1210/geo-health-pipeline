@@ -81,3 +81,35 @@ From the proposal: Track 1 no retrieval; nine rewrites (one added sentence each)
 - The synthetic marker may fail to appear in the mocked answer even when present in a source. This is intentional: citation != adoption.
 - Real semantic adoption and factual preservation require evaluation beyond substring checks.
 - The naive BM25 implementation is suited to small proof-of-concept datasets; optimize/replace for scale.
+
+## Pipeline integration inputs
+
+The original `geo-pipeline all` remains a shared-data **demo**, not a held-out
+experiment. For separate inputs use:
+
+```bash
+geo-pipeline all --train-data /path/train.jsonl --queries /path/queries.jsonl \
+  --test-data /path/test.jsonl --cases /path/cases.jsonl --out outputs/run-001
+```
+
+Documents use the existing `doc_id`, `title`, `text`, optional `metadata` schema.
+Training query JSONL contains one `{"doc_id":"train-1","query":"..."}` per
+training document. Test case JSONL contains
+`{"case_id":"case-1","query":"...","target_ids":["test-1"]}`.
+Explicit train/test runs reject overlapping IDs and normalized identical text;
+near-duplicate detection remains a dataset preparation responsibility. If split
+metadata is supplied, it must be `train` or `test` for the respective input.
+Use `track1` or `track2` to run either side independently.
+
+Optional configuration `"backends": {"rewriter":"mock","reranker":"mock",
+"generator":"mock"}` selects components independently. Only mock adapters are
+implemented; unsupported names fail explicitly. Real model inference and DPO
+remain future integration work.
+
+Outputs include `run_config.json`, Track 1 preferences and optimized documents,
+and Track 2 results with candidate retrieval scores, final-context reranker
+scores, answers and citations. Explicit cases write to `cases/0`, `cases/1`, etc.,
+with the original case ID recorded in `case.json`. Invalid out-of-context
+citations fail the run. Choose a new output directory per run: output files may
+be replaced. These artifacts support later metrics integration; exact marker
+matching is still only a synthetic smoke check.

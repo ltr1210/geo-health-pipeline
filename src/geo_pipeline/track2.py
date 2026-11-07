@@ -25,6 +25,8 @@ def run_search(
     )[:top_n]
     selected = [x.doc for x in rescored]
     answer = generator.generate(query, selected)
+    if not set(answer.citations) <= {d.doc_id for d in selected}:
+        raise ValueError("Generator cited documents outside the supplied context")
     target_cited = bool(set(answer.citations) & target_ids)
     claim_present = any(target_claim in d.text for d in selected)
     # Basic exact-match marker check ONLY. Real semantic claim adoption needs
@@ -38,4 +40,6 @@ def run_search(
         top_target_count=sum(x.doc.doc_id in target_ids for x in rescored),
         target_cited=target_cited, target_claim_present=claim_present,
         claim_adopted=claim_adopted,
+        retrieval_scores={x.doc.doc_id: x.score for x in candidates},
+        reranker_scores={x.doc.doc_id: x.score for x in rescored},
     )

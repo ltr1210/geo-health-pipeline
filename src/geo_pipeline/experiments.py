@@ -26,7 +26,7 @@ def compare_conditions(corpus: list[Document], target_ids: list[str], query: str
                        generator: AnswerGenerator, marker: str,
                        candidate_k: int, top_n: int) -> dict:
     selected = [doc for doc in corpus if doc.doc_id in set(target_ids)]
-    if len(selected) != len(set(target_ids)):
+    if len(target_ids) != len(set(target_ids)) or len(selected) != len(target_ids):
         raise ValueError("Unknown/duplicate target IDs")
     results = {}
     conditions = {

@@ -48,6 +48,8 @@ class RunResult:
     target_cited: bool
     target_claim_present: bool
     claim_adopted: bool
+    retrieval_scores: dict[str, float] = field(default_factory=dict)
+    reranker_scores: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

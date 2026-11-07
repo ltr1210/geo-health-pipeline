@@ -61,3 +61,21 @@ class LlamaAnswerGenerator:
 class LoraDPOTrainer:
     def train(self, preference_path: str, output_dir: str) -> None:
         raise NotImplementedError("Connect PEFT/TRL DPOTrainer and save a LoRA adapter here")
+
+
+def build_backends(config: dict) -> tuple[Rewriter, Reranker, AnswerGenerator]:
+    """Resolve components independently; unimplemented adapters fail explicitly."""
+    names = config.get('backends', {})
+    default = config.get('model_backend', 'mock')
+    registries = {
+        'rewriter': {'mock': MockRewriter},
+        'reranker': {'mock': MockReranker},
+        'generator': {'mock': MockAnswerGenerator},
+    }
+    components = []
+    for role, registry in registries.items():
+        name = names.get(role, default)
+        if name not in registry:
+            raise ValueError(f'Unsupported {role} backend: {name!r}. Currently implemented: mock')
+        components.append(registry[name]())
+    return tuple(components)
