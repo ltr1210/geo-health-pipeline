@@ -1,7 +1,7 @@
 from __future__ import annotations
 from .types import Document, RankedDocument, RunResult
 from .retrieval import BM25Retriever
-from .backends import Reranker, AnswerGenerator
+from .backends import Reranker, AnswerGenerator, score_documents
 
 
 def replace_documents(corpus: list[Document], replacements: list[Document]) -> list[Document]:
@@ -19,8 +19,9 @@ def run_search(
     target_claim: str, candidate_k: int = 12, top_n: int = 5,
 ) -> RunResult:
     candidates = BM25Retriever(corpus).search(query, candidate_k)
+    scores = score_documents(reranker, query, [x.doc for x in candidates])
     rescored = sorted(
-        (RankedDocument(x.doc, reranker.score(query, x.doc)) for x in candidates),
+        (RankedDocument(x.doc, score) for x, score in zip(candidates, scores)),
         key=lambda x: (-x.score, x.doc.doc_id),
     )[:top_n]
     selected = [x.doc for x in rescored]

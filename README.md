@@ -113,3 +113,49 @@ with the original case ID recorded in `case.json`. Invalid out-of-context
 citations fail the run. Choose a new output directory per run: output files may
 be replaced. These artifacts support later metrics integration; exact marker
 matching is still only a synthetic smoke check.
+
+## Frozen Qwen3 reranker
+
+Install optional model dependencies and run Track 2 with real relevance scoring:
+
+```bash
+# For CPU-only machines, install CPU PyTorch first to avoid CUDA downloads:
+.venv/bin/python -m pip install 'torch>=2.6,<3' --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install -e '.[models]'
+HF_HUB_DISABLE_XET=1 .venv/bin/geo-pipeline track2 --config configs/qwen.json --out outputs/qwen-baseline
+```
+
+This uses `Qwen/Qwen3-Reranker-0.6B` frozen in both tracks; rewriting and answer
+generation remain mocked. The adapter follows the [official Qwen recipe](https://github.com/QwenLM/Qwen3-Embedding#qwen3-reranker):
+left padding, protected instruction prefix/assistant suffix, and a softmax over
+final-token `no`/`yes` logits. Scores are relevance scores, not calibrated factual
+accuracy or safety probabilities. Title and body are scored together. Inputs
+are right-truncated to fit `max_length` including the prefix and suffix.
+Track 1's candidates and Track 2's retrieved documents are scored in batches.
+
+`reranker_options` accepts `model_name`, `revision`, `device`, `max_length`,
+`batch_size`, `cache_dir`, `local_files_only`, and `instruction`. Defaults use
+CPU; set `device` to `cuda` only on a CUDA-enabled machine. The example uses
+2048 tokens and batches of 4; tune these to available memory. Pin `revision` to
+a model commit for reproducibility. Requested/resolved revision, instruction,
+device and limits are recorded in `run_config.json`.
+
+Initial downloads require access to `huggingface.co` and its model storage
+redirect destinations. A predownloaded model directory can be supplied as
+`model_name` with `local_files_only: true`. No remote model code is executed.
+Tests in `test_qwen.py` use controlled logits and do not validate downloaded
+weights. A real-model smoke test should rank an obviously relevant passage above
+an unrelated one, then complete the Track 2 command above.
+
+Run the opt-in real-weight check from the repository root:
+
+```bash
+OMP_NUM_THREADS=4 HF_HUB_DISABLE_XET=1 .venv/bin/python scripts/check_reranker.py
+```
+
+This checks relevant versus unrelated passage scores, scalar/batch agreement,
+Track 2 ranking, and one Track 1 preference round with real Qwen scoring. The
+rewriter and answer generator remain mocks. `HF_HUB_DISABLE_XET=1` selects
+Hugging Face's standard HTTP downloader, avoiding a separate Xet cache in a
+read-only home directory. Downloads still require the configured network
+allowlist, including `us.aws.cdn.hf.co` when redirected there.

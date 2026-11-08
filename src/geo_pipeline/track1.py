@@ -1,6 +1,6 @@
 from __future__ import annotations
 from .types import Document, PreferencePair
-from .backends import Rewriter, Reranker
+from .backends import Rewriter, Reranker, score_documents
 from .strategies import STRATEGIES
 
 
@@ -22,8 +22,9 @@ def generate_preferences(
         current = source
         for r in range(rounds):
             variants = [(strategy, rewriter.rewrite(current, query, strategy)) for strategy in STRATEGIES]
-            scored = [(reranker.score(query, doc), i, strategy, doc)
-                      for i, (strategy, doc) in enumerate(variants)]
+            scores = score_documents(reranker, query, [doc for _, doc in variants])
+            scored = [(score, i, strategy, doc)
+                      for i, ((strategy, doc), score) in enumerate(zip(variants, scores))]
             scored.sort(key=lambda x: (x[0], -x[1]))
             worst, best = scored[0], scored[-1]
             pairs.append(PreferencePair(

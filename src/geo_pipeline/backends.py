@@ -75,7 +75,20 @@ def build_backends(config: dict) -> tuple[Rewriter, Reranker, AnswerGenerator]:
     components = []
     for role, registry in registries.items():
         name = names.get(role, default)
+        if role == 'reranker' and name == 'qwen':
+            from .qwen_reranker import QwenReranker
+            components.append(QwenReranker(**config.get('reranker_options', {})))
+            continue
         if name not in registry:
             raise ValueError(f'Unsupported {role} backend: {name!r}. Currently implemented: mock')
         components.append(registry[name]())
     return tuple(components)
+
+
+def score_documents(reranker: Reranker, query: str, docs: list[Document]) -> list[float]:
+    """Use batching when supported, retaining compatibility with scalar adapters."""
+    batch = getattr(reranker, 'score_many', None)
+    scores = list(batch(query, docs)) if callable(batch) else [reranker.score(query, d) for d in docs]
+    if len(scores) != len(docs):
+        raise ValueError('Reranker returned the wrong number of scores')
+    return scores

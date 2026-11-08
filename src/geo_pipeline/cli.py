@@ -46,7 +46,7 @@ def main() -> None:
     rewriter, reranker, generator = build_backends(cfg)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    save_json(out / "run_config.json", {"config": cfg, "inputs": vars(args), "demo_mode": not bool(args.train_data or args.test_data)})
+    save_json(out / "run_config.json", {"config": cfg, "reranker": getattr(reranker, "metadata", {"backend": "mock"}), "inputs": vars(args), "demo_mode": not bool(args.train_data or args.test_data)})
     if args.command in ("track1", "all"):
         pairs, best_docs = generate_preferences(
             train_docs, queries, rewriter, reranker,
