@@ -29,6 +29,8 @@ def main() -> None:
         manifest = LoraDPOTrainer(**cfg.get("trainer_options", {})).train(args.preferences, str(Path(args.out) / "adapter"))
         print(f"Training completed: {manifest['global_step']} steps -> {Path(args.out) / 'adapter'}")
         return
+    if args.command == 'all' and cfg.get('training_enabled') and not (args.train_data and args.test_data):
+        parser.error('Combined training requires explicit separate --train-data and --test-data')
     for key in ("candidate_k", "top_n", "tap_rounds", "num_targets"):
         if type(cfg.get(key)) is not int or cfg[key] < 1:
             parser.error(f"{key} must be a positive integer")
@@ -75,7 +77,12 @@ def main() -> None:
         if cfg.get("training_enabled"):
             if cfg.get('backends', {}).get('rewriter') != 'phi':
                 raise ValueError('Real DPO training requires the phi rewriter backend')
-            manifest = LoraDPOTrainer(**cfg.get('trainer_options', {})).train(str(preference_path), str(out / 'adapter'))
+            if not pairs:
+                raise ValueError('No usable preference pairs; training and Track 2 were not started')
+            trainer_options = cfg.get('trainer_options', {})
+            if trainer_options.get('model_name', 'microsoft/Phi-3.5-mini-instruct') != rewriter.metadata['model_name']:
+                raise ValueError('Trainer and rewriter must use the same base model')
+            manifest = LoraDPOTrainer(**trainer_options).train(str(preference_path), str(out / 'adapter'))
             rewriter.load_adapter(out / 'adapter')
             summary = json.loads((out / 'track1_summary.json').read_text())
             summary['trainer'] = manifest

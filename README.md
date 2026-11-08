@@ -313,3 +313,6 @@ mapped to source ID `france`. The model ran on CPU in bfloat16; results and
 settings are in the ignored `outputs/llama-smoke.json` artifact. This confirms
 baseline integration on one fixture, not medical answer quality or the complete
 trained-rewriter evaluation.
+
+See [PIPELINE_HANDOFF.md](PIPELINE_HANDOFF.md) for the one-command controlled
+combined-run check, data/metrics interfaces and remaining real-model validation.
