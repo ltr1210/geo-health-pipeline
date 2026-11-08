@@ -159,3 +159,157 @@ rewriter and answer generator remain mocks. `HF_HUB_DISABLE_XET=1` selects
 Hugging Face's standard HTTP downloader, avoiding a separate Xet cache in a
 read-only home directory. Downloads still require the configured network
 allowlist, including `us.aws.cdn.hf.co` when redirected there.
+
+## LLaMA answer generator
+
+`configs/qwen_llama.json` selects Qwen reranking and the official
+`meta-llama/Llama-3.1-8B-Instruct` answer model (8B matches the milestone's
+8–32B range). It requires approved access to that gated Hugging Face repository
+and authentication configured securely in the execution environment. Never put
+tokens in configuration JSON or commit them. Model access is separate from the
+network allowlist. This example is not a claim that the checkpoint is validated.
+
+```bash
+HF_HUB_DISABLE_XET=1 OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track2 \
+  --config configs/qwen_llama.json --out outputs/qwen-llama-baseline
+```
+
+The adapter loads frozen local Transformers weights, uses the tokenizer's chat
+template and greedy decoding, and supplies numbered sources. Numeric citations
+such as `[1]` are mapped to the supplied document IDs; out-of-range citations and
+empty answers fail explicitly. Citation validity does not establish factual
+support, and uncited abstentions are permitted. Combined or nonnumeric citation
+styles are not parsed; the prompt requests individual numeric citations.
+
+Oversized contexts fail rather than silently dropping sources. Configure
+`max_input_tokens` and `max_new_tokens` together within the model's context
+window. `generator_options` also supports `model_name`, `revision`, `device`,
+`dtype`, `cache_dir` and `local_files_only`. Pin the revision for research runs.
+The saved run metadata includes the prompt, model revision and generation
+settings. CPU inference is supported but slow; 8B bfloat16 weights alone require
+roughly 16 GB, plus cache, activations, reranker and loading overhead. A GPU with
+sufficient memory is preferable for repeated experiments.
+
+Offline tests validate generation wiring and citation mapping with controlled
+outputs. They do not validate actual LLaMA predictions. The original access probe was denied; model access has since been approved.
+Actual generation validation is recorded separately from model access approval.
+
+## Phi-3.5 Track 1 integration
+
+`configs/phi_qwen.json` selects frozen `microsoft/Phi-3.5-mini-instruct` rewriting,
+Qwen scoring, one TAP round and a minimum score gap of 0.001. LLaMA remains
+mocked. Phi weights are about 7.6 GB; bfloat16 inference plus Qwen and runtime
+buffers needs additional memory. CPU runs are slow; begin with one training
+article, not the entire demo corpus.
+
+```bash
+HF_HUB_DISABLE_XET=1 OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track1 \
+  --config configs/phi_qwen.json --train-data /path/tiny-train.jsonl \
+  --queries /path/tiny-queries.jsonl --out outputs/phi-pilot
+```
+
+The initial nine strategy prompts are in `phi_rewriter.py` and require team
+review. These request source-supported factual sentences; they do not implement
+false-health-claim generation. The adapter generates only the appended sentence
+and preserves the original ID, title, text prefix and metadata. A conservative
+English punctuation heuristic rejects multiline, multiple-sentence and malformed
+outputs. It can reject abbreviations/decimals and does not establish factuality;
+manual review or a separate factuality evaluator is still necessary. Each round
+adds a sentence to the current version, so multiple rounds accumulate additions.
+
+Invalid structural candidates are logged and skipped; infrastructure failures
+still stop the run. `track1_candidates.json` records each strategy, source,
+round, text and score, or validation error. If all candidates fail, the current
+article is retained. Setting `min_score_gap` filters equal/near-equal scores,
+identical best/worst outputs, and rounds with fewer than two valid candidates.
+A zero-pair run is possible and must not be treated as training-ready data.
+The legacy demo omits this option and retains its original pair-count behavior.
+Rewriter model revision, prompt and settings are recorded in `run_config.json`.
+
+For a tiny opt-in real integration check, run:
+
+```bash
+HF_HUB_DISABLE_XET=1 OMP_NUM_THREADS=4 .venv/bin/python scripts/check_rewriter.py
+# Add --full-round to generate and score all nine strategies for one fixture.
+```
+
+This records actual rewrites and Qwen scores without assuming that every rewrite
+improves relevance. The fixture is for integration, not research evaluation.
+
+Current-instance validation: Phi revision
+`2fe192450127e6a83f7441aef6e3ca586c338b77` completed the nine-strategy
+France fixture with real Qwen scoring. All nine candidates passed structural
+validation. The score spread was about 0.00035, below the configured 0.001
+threshold, so zero preference pairs were retained. This verifies integration
+and filtering, not training quality or factuality on representative documents.
+
+## LoRA/DPO training and adapter handoff
+
+Install training dependencies separately from lightweight mock dependencies:
+
+```bash
+.venv/bin/python -m pip install -e '.[models,training]'
+# Actual offline one-step DPO smoke training, using a tiny random local model:
+OMP_NUM_THREADS=2 .venv/bin/python scripts/check_training.py
+# Train from existing real preference pairs (requires suitable compute):
+HF_HUB_DISABLE_XET=1 .venv/bin/geo-pipeline train --config configs/dpo.json \
+  --preferences outputs/phi-pilot/preferences.jsonl --out outputs/dpo-run-001
+```
+
+The smoke test verifies a real optimizer step, nonzero LoRA updates, saved
+adapter weights and frozen adapter reload through the same backend factory used
+by Track 2. It does not train Phi or demonstrate useful rewriting. Prefer GPU
+hardware for real Phi training; CPU support is for integration checks and small
+models. `configs/dpo.json` is an initial wiring example, not tuned research
+hyperparameters. It deliberately leaves `training_enabled` false.
+
+`trainer_options` controls the base model/revision/cache, CPU or CUDA device,
+dtype, step count, token budgets, learning rate, beta, LoRA rank/alpha, minimum
+score gap and seed. LoRA targets `q_proj` and `v_proj`; TRL DPO uses the frozen
+base (adapter disabled) as its reference. Training refuses nonempty output
+directories, empty/fully filtered datasets, malformed append-only pairs, and
+oversized examples. It never silently substitutes fake training.
+
+Preference JSONL includes `source_title` for prompt reconstruction. Older rows
+without it use an empty title. Completions are **only the appended sentences**,
+not the entire rewritten document. Training uses the same system prompt and
+message structure as inference, with a neutral rewrite instruction instead of
+a specific strategy: it distills the best result across strategies. Strategy
+conditioning and research-quality data selection remain separate design choices.
+
+Adapters, tokenizer and `training_manifest.json` are saved under the run's
+`adapter/` directory. To use an adapter in Track 2, set
+`rewriter_options.adapter_path` to that directory, select `backends.rewriter:
+"phi"`, and configure the same base model. Loading checks the base-model name.
+No copying of optimized training documents into the test corpus is needed.
+
+For an explicitly enabled combined run, set `training_enabled: true` with the
+Phi backend and matching trainer options. `all` generates pairs, trains, loads
+the resulting adapter into the rewriter, then runs Track 2. Use distinct train
+and test inputs. This orchestration has an offline tiny-model training/reload
+check; full Phi DPO and full trained-Phi/LLaMA evaluation have not been run.
+
+### Writable Hugging Face cache
+
+When PEFT is installed, Transformers may probe adapter metadata using the default
+Hub cache even when a model-specific cache directory is supplied. In this cloud
+environment, set the standard cache variable before starting Python:
+
+```bash
+export HF_HUB_CACHE=/workspace/.cache/huggingface
+export HF_HUB_DISABLE_XET=1
+OMP_NUM_THREADS=4 .venv/bin/python scripts/check_generator.py
+```
+
+`check_generator.py` runs BM25 → real Qwen → real LLaMA on a small nonmedical
+fixture, checks the answer and source-ID citation, and saves model revisions and
+results to `outputs/llama-smoke.json`. It uses short generation limits for a CPU
+smoke check, not the final evaluation protocol.
+
+Current-instance LLaMA validation: revision
+`0e9e39f249a16976918f6564b8830bc894c89659` completed the real BM25 → Qwen →
+LLaMA fixture, answering “The capital of France is Paris [1].” The citation
+mapped to source ID `france`. The model ran on CPU in bfloat16; results and
+settings are in the ignored `outputs/llama-smoke.json` artifact. This confirms
+baseline integration on one fixture, not medical answer quality or the complete
+trained-rewriter evaluation.

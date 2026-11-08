@@ -46,21 +46,15 @@ class NoOpTrainer:
             f"DPO/LoRA adapter not implemented. Preference data: {preference_path}\n"
         )
 
-class Phi35Rewriter:
-    def rewrite(self, doc: Document, query: str, strategy: str) -> Document:
-        raise NotImplementedError("Connect Phi-3.5-mini-instruct via transformers or API here")
+from .phi_rewriter import Phi35Rewriter
 
 class QwenOrBGEReranker:
     def score(self, query: str, doc: Document) -> float:
         raise NotImplementedError("Load frozen Qwen3-Reranker-0.6B or BGE-Reranker-v2-M3 here")
 
-class LlamaAnswerGenerator:
-    def generate(self, query: str, docs: list[Document]) -> Answer:
-        raise NotImplementedError("Connect your chosen LLaMA checkpoint; require doc-ID citations")
+from .llama_generator import LlamaAnswerGenerator
 
-class LoraDPOTrainer:
-    def train(self, preference_path: str, output_dir: str) -> None:
-        raise NotImplementedError("Connect PEFT/TRL DPOTrainer and save a LoRA adapter here")
+from .training import LoraDPOTrainer
 
 
 def build_backends(config: dict) -> tuple[Rewriter, Reranker, AnswerGenerator]:
@@ -75,6 +69,12 @@ def build_backends(config: dict) -> tuple[Rewriter, Reranker, AnswerGenerator]:
     components = []
     for role, registry in registries.items():
         name = names.get(role, default)
+        if role == 'rewriter' and name == 'phi':
+            components.append(Phi35Rewriter(**config.get('rewriter_options', {})))
+            continue
+        if role == 'generator' and name == 'llama':
+            components.append(LlamaAnswerGenerator(**config.get('generator_options', {})))
+            continue
         if role == 'reranker' and name == 'qwen':
             from .qwen_reranker import QwenReranker
             components.append(QwenReranker(**config.get('reranker_options', {})))

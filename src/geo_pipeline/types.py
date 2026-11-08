@@ -26,6 +26,7 @@ class PreferencePair:
     chosen_score: float
     rejected_score: float
     round_index: int
+    source_title: str = ""
 
 @dataclass(frozen=True)
 class RankedDocument:

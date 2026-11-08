@@ -12,6 +12,8 @@ dependencies = []
 [project.optional-dependencies]
 models = ["torch>=2.6,<3", "transformers>=4.51,<5"]
 
+training = ["torch>=2.6,<3", "transformers>=4.56.1,<5", "trl>=0.24,<0.25", "peft>=0.17,<0.18", "accelerate>=1,<2"]
+
 [project.scripts]
 geo-pipeline = "geo_pipeline.cli:main"
 
