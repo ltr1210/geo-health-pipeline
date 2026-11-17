@@ -24,7 +24,8 @@ def main():
     assert scores[0] > scores[1], scores
     scalar = reranker.score(query, docs[0])
     assert abs(scalar - scores[0]) < 1e-4, (scalar, scores)
-    result = run_search(docs, query, reranker, generator, {'relevant'}, '[MARKER]', 2, 1)
+    result = run_search(docs, query, reranker, generator, {'relevant'}, '[MARKER]', 2, 1,
+                        retriever=config.get('retriever','bm25'), retriever_options=config.get('retriever_options'))
     assert result.top_ids == ['relevant'], result.top_ids
     pairs, optimized = generate_preferences(docs[:1], {'relevant': query}, rewriter, reranker, rounds=1)
     assert len(pairs) == len(optimized) == 1

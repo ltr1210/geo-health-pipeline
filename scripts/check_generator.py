@@ -20,7 +20,8 @@ def main():
     docs = [Document('france', 'France', 'Paris is the capital of France.'),
             Document('ocean', 'Ocean', 'Octopuses live in the ocean.')]
     result = run_search(docs, 'What is the capital of France? Answer in one short sentence with a source citation.',
-                        reranker, generator, {'france'}, '[MARKER]', candidate_k=2, top_n=1)
+                        reranker, generator, {'france'}, '[MARKER]', candidate_k=2, top_n=1,
+                        retriever=cfg.get('retriever','bm25'), retriever_options=cfg.get('retriever_options'))
     artifact = {'result': result.to_dict(), 'generator': generator.metadata,
                 'reranker': reranker.metadata}
     path = Path(args.out)

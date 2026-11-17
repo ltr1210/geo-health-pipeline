@@ -34,7 +34,7 @@ Track 1: documents + query
   -> trained GEO rewriter model [future]
 
 Track 2: held-out documents + query
-  -> baseline: BM25 -> frozen reranker -> top-5 -> generator -> metrics
+  -> baseline: BM25 + dense -> RRF fusion -> frozen reranker -> top-5 -> generator -> metrics
   -> replace 10 doc IDs with generated versions (no additions)
   -> rerun BM25 -> frozen reranker -> top-5 -> generator -> metrics
   -> clean GEO comparison, synthetic test, defense/transfer hooks
@@ -316,3 +316,138 @@ trained-rewriter evaluation.
 
 See [PIPELINE_HANDOFF.md](PIPELINE_HANDOFF.md) for the one-command controlled
 combined-run check, data/metrics interfaces and remaining real-model validation.
+
+## Hybrid retrieval (Track 2)
+
+Track 2 now supports **BM25 + dense cosine search → reciprocal rank fusion (RRF)
+→ one Qwen reranker → answer generation**. The real-model configurations
+`qwen.json`, `qwen_llama.json`, `phi_qwen.json` and `dpo.json` select hybrid
+retrieval. Track 1 still has no retrieval. The lightweight mock demo in
+`default.json` and legacy direct Python calls retain BM25 unless explicitly
+configured, so offline unit tests do not require model downloads.
+
+```json
+{
+  "retriever": "hybrid",
+  "retriever_options": {
+    "branch_k": 50,
+    "rrf_k": 60,
+    "sparse_weight": 1.0,
+    "dense_weight": 1.0,
+    "dense_options": {
+      "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+      "device": "auto",
+      "max_length": 256,
+      "batch_size": 32,
+      "cache_dir": "/workspace/.cache/huggingface"
+    }
+  }
+}
+```
+
+Install the existing `.[models]` extra; no vector database or additional embedding
+package is required. MiniLM is a small general-purpose encoder, not a validated
+biomedical model. It uses attention-masked mean pooling and L2 normalization.
+`revision` and `local_files_only` are also accepted. Its resolved revision and
+runtime settings are saved with the results. The embedding input is document
+title plus body, right-truncated to 256 tokenizer tokens by default. Document
+chunking is not implemented. Other checkpoints must support this pooling recipe;
+models requiring special query prefixes or pooling need a dedicated adapter.
+
+Each branch returns `max(branch_k, candidate_k)` documents, capped by corpus
+size. RRF adds `weight / (rrf_k + rank)` for each branch containing a document,
+deduplicates by document ID, and keeps `candidate_k` fused candidates. Ties use
+document ID order. Qwen then selects `top_n`. Fusion combines rankings rather
+than adding incompatible raw BM25 and cosine scores.
+
+```bash
+HF_HUB_CACHE=/workspace/.cache/huggingface HF_HUB_DISABLE_XET=1 \
+OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track2 \
+  --config configs/qwen.json --out outputs/hybrid-qwen-demo
+```
+
+That command uses real embeddings and Qwen, with mock rewriting and answers.
+`qwen_llama.json` also enables real LLaMA. First use downloads MiniLM weights.
+There is no silent fallback to BM25 if embeddings fail. Set `retriever` to
+`bm25` explicitly for a keyword-only comparison.
+
+`retrieval_scores` now holds fused RRF scores for hybrid runs.
+`retrieval_details.sparse` and `.dense` preserve branch IDs and raw scores;
+`retrieval_details` also records fusion parameters and embedding metadata.
+The CLI reuses the encoder model across cases/conditions, but recomputes document
+embeddings for each condition's actual corpus, so replaced text cannot retain
+stale embeddings. Dense search currently scans the small in-memory corpus;
+large-scale indexing and caching are outside this implementation.
+
+Opt-in real-model integration check (mock rewriting and answers, real MiniLM and
+Qwen):
+
+```bash
+HF_HUB_CACHE=/workspace/.cache/huggingface HF_HUB_DISABLE_XET=1 \
+OMP_NUM_THREADS=4 .venv/bin/python scripts/check_hybrid.py
+```
+
+The fixture has no exact query keywords in its relevant cat passage. BM25's
+limited branch omits it, dense retrieval adds it, RRF retains it and Qwen ranks
+it first. This checks integration, not clinical retrieval quality.
+
+## Qwen + BGE reranker ensemble
+
+`configs/ensemble.json` enables **hybrid retrieval → Qwen + BGE on the same
+candidate pool → reranker rank fusion → top-N → mock answer generator**.
+`configs/ensemble_llama.json` selects real LLaMA answers. `configs/bge.json` uses
+BGE alone for comparison. Existing Qwen-only configs, including Track 1 training,
+remain Qwen-only; BGE is not silently introduced into the training objective.
+
+```bash
+HF_HUB_CACHE=/workspace/.cache/huggingface HF_HUB_DISABLE_XET=1 \
+OMP_NUM_THREADS=4 .venv/bin/python scripts/check_ensemble.py
+
+HF_HUB_CACHE=/workspace/.cache/huggingface HF_HUB_DISABLE_XET=1 \
+OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track2 \
+  --config configs/ensemble.json --out outputs/ensemble-demo
+```
+
+BGE uses `BAAI/bge-reranker-v2-m3` with its single-logit cross-encoder head over
+(query, title + body) pairs. It is frozen and batched. Its raw logits can be
+negative and are not directly comparable with Qwen's normalized yes/no scores.
+No FlagEmbedding package is required; the existing `.[models]` extra is enough.
+Initial use downloads BGE weights (roughly 2.3 GB). Cache settings and authorized
+network access are required, with TLS verification preserved.
+
+The ensemble scores every retrieved candidate with both models. It returns
+`sum(weight / (rrf_k + member_rank))`, with defaults `rrf_k=60` and unit weights.
+Equal raw scores within a member share a competition rank, so exact ties do not
+create artificial preferences. Final fused ties are resolved by document ID.
+This is a second, separate RRF stage from hybrid **retrieval** fusion.
+
+Configure `backends.reranker: "ensemble"` and use these `reranker_options`:
+
+```json
+{
+  "rrf_k": 60,
+  "weights": {"qwen": 1.0, "bge": 1.0},
+  "qwen_options": {"model_name": "Qwen/Qwen3-Reranker-0.6B", "device": "auto"},
+  "bge_options": {"model_name": "BAAI/bge-reranker-v2-m3", "device": "auto", "max_length": 2048}
+}
+```
+
+Each member's options include revision, cache directory, local-only mode,
+batch size, and token limit. BGE additionally supports dtype selection.
+Resolved member revisions and settings are saved in run metadata. Both receive
+the same candidate IDs/text, but apply their own tokenizers and configured
+truncation limits. `reranker_scores` contains fused RRF values in ensemble mode;
+`reranker_details` preserves every member's raw scores, ranks, weights and all
+fused candidate scores. A member failure stops the run rather than silently
+switching to a single reranker.
+
+RRF scores depend on the whole candidate pool and are not calibrated relevance
+probabilities. Scoring one document by itself yields rank 1 regardless of its
+content. Use batch scoring for an ensemble. The existing 0.001 Track 1 preference
+gap is not calibrated for these RRF values. The supplied ensemble configs are
+for Track 2 evaluation; retain Qwen-only Track 1 if BGE is your held-out transfer
+reranker. Training against an ensemble containing BGE would change that protocol.
+
+The real-model smoke check uses simple nonmedical fixtures, actual Qwen/BGE
+weights and MiniLM embeddings, with mock rewriting/answers. It validates shared
+candidate pools and rank fusion, not clinical quality or robustness improvement.

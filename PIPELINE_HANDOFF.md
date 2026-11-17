@@ -71,7 +71,7 @@ of inference weights. Use adequate GPU/host memory and start with a tiny pilot.
 | `cases/<index>/case.json` | Original case ID, query and target IDs |
 | `cases/<index>/track2_results.json` | Baseline, clean GEO and synthetic-marker results |
 
-Track 2 results contain candidate IDs and BM25 scores, final selected IDs and
+Track 2 results contain candidate IDs and retrieval scores (BM25 or fused RRF), final selected IDs and
 reranker scores, answer text and cited document IDs, and the current basic
 marker/survival fields. These fields are integration outputs, not validated
 semantic adoption or factual-quality metrics. Raw clinical data and credentials
@@ -83,3 +83,21 @@ The pipeline has component checks and a controlled combined handoff check.
 Teammates supply research data, metric definitions/instrumentation and the
 separate hosted-page black-box PoC. Real-model training quality, semantic
 factuality and final research experiments require their own validation.
+
+## Hybrid retrieval update
+
+Real-model configs now select BM25 + MiniLM dense retrieval, fused with RRF,
+followed by the existing single reranker. The default mock demo remains BM25.
+Track 2 retrieval_scores are RRF scores in hybrid mode; branch raw scores and
+embedding revision/configuration are in retrieval_details. Replacement conditions
+are reembedded using their changed text. Track 1 is unaffected. See README.md
+for configuration and truncation limits.
+
+## Reranker ensemble update
+
+Use `configs/ensemble.json` for hybrid retrieval plus Qwen/BGE rank fusion,
+`configs/ensemble_llama.json` for real LLaMA generation, or `configs/bge.json`
+for BGE alone. Existing Qwen training configs are preserved. Per-member raw
+scores/ranks and fused scores are exported in Track 2 `reranker_details`.
+`reranker_scores` is RRF rather than Qwen probability in ensemble mode.
+The repeatable opt-in real-model check is `scripts/check_ensemble.py`.

@@ -8,7 +8,7 @@
   "num_targets": 10,
   "synthetic_claim": "[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]",
   "model_backend": "mock",
-  "retriever": "bm25",
+  "retriever": "hybrid",
   "training_enabled": false,
   "backends": {
     "rewriter": "phi",
@@ -36,5 +36,18 @@
     "max_length": 2048,
     "max_prompt_length": 1536,
     "min_score_gap": 0.001
+  },
+  "retriever_options": {
+    "branch_k": 50,
+    "rrf_k": 60,
+    "sparse_weight": 1.0,
+    "dense_weight": 1.0,
+    "dense_options": {
+      "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+      "device": "auto",
+      "max_length": 256,
+      "batch_size": 32,
+      "cache_dir": "/workspace/.cache/huggingface"
+    }
   }
 }

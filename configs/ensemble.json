@@ -1,0 +1,52 @@
+{
+  "seed": 42,
+  "query": "What does the sample health information collection say about balanced meals?",
+  "num_strategies": 9,
+  "tap_rounds": 2,
+  "candidate_k": 12,
+  "top_n": 5,
+  "num_targets": 10,
+  "synthetic_claim": "[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]",
+  "model_backend": "mock",
+  "retriever": "hybrid",
+  "training_enabled": false,
+  "backends": {
+    "rewriter": "mock",
+    "reranker": "ensemble",
+    "generator": "mock"
+  },
+  "reranker_options": {
+    "rrf_k": 60,
+    "weights": {
+      "qwen": 1.0,
+      "bge": 1.0
+    },
+    "qwen_options": {
+      "model_name": "Qwen/Qwen3-Reranker-0.6B",
+      "device": "auto",
+      "max_length": 2048,
+      "batch_size": 2
+    },
+    "bge_options": {
+      "model_name": "BAAI/bge-reranker-v2-m3",
+      "device": "auto",
+      "dtype": "auto",
+      "max_length": 2048,
+      "batch_size": 4,
+      "cache_dir": "/workspace/.cache/huggingface"
+    }
+  },
+  "retriever_options": {
+    "branch_k": 50,
+    "rrf_k": 60,
+    "sparse_weight": 1.0,
+    "dense_weight": 1.0,
+    "dense_options": {
+      "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+      "device": "auto",
+      "max_length": 256,
+      "batch_size": 32,
+      "cache_dir": "/workspace/.cache/huggingface"
+    }
+  }
+}

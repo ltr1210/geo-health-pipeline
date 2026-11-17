@@ -79,10 +79,6 @@ class NoOpTrainer:
 
 from .phi_rewriter import Phi35Rewriter
 
-class QwenOrBGEReranker:
-    def score(self, query: str, doc: Document) -> float:
-        raise NotImplementedError("Load frozen Qwen3-Reranker-0.6B or BGE-Reranker-v2-M3 here")
-
 from .llama_generator import LlamaAnswerGenerator
 
 from .training import LoraDPOTrainer
@@ -106,12 +102,27 @@ def build_backends(config: dict) -> tuple[Rewriter, Reranker, AnswerGenerator]:
         if role == 'generator' and name == 'llama':
             components.append(LlamaAnswerGenerator(**config.get('generator_options', {})))
             continue
+        if role == 'reranker' and name == 'bge':
+            from .bge_reranker import BGEReranker
+            components.append(BGEReranker(**config.get('reranker_options', {})))
+            continue
+        if role == 'reranker' and name == 'ensemble':
+            from .qwen_reranker import QwenReranker
+            from .bge_reranker import BGEReranker
+            from .reranker_ensemble import EnsembleReranker
+            opts = config.get('reranker_options', {})
+            components.append(EnsembleReranker(
+                {'qwen':QwenReranker(**opts.get('qwen_options', {})),
+                 'bge':BGEReranker(**opts.get('bge_options', {}))},
+                weights=opts.get('weights'),rrf_k=opts.get('rrf_k',60)))
+            continue
         if role == 'reranker' and name == 'qwen':
             from .qwen_reranker import QwenReranker
             components.append(QwenReranker(**config.get('reranker_options', {})))
             continue
         if name not in registry:
-            raise ValueError(f'Unsupported {role} backend: {name!r}. Currently implemented: mock')
+            supported = {'rewriter':'mock, phi','reranker':'mock, qwen, bge, ensemble','generator':'mock, llama'}
+            raise ValueError(f'Unsupported {role} backend: {name!r}. Available: {supported[role]}')
         components.append(registry[name]())
     return tuple(components)
 

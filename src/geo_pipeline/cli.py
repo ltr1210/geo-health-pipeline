@@ -6,6 +6,7 @@ from pathlib import Path
 from .backends import build_backends, LoraDPOTrainer
 from .inputs import load_cases, load_queries, validate_splits
 from .experiments import compare_conditions
+from .hybrid_retrieval import make_encoder
 from .io import load_documents, save_json, append_jsonl
 from .track1 import generate_preferences
 from .types import PreferencePair, Document
@@ -123,11 +124,18 @@ def main() -> None:
                 save_json(out / 'run_config.json', run_config)
             print(f"Track 1: {len(pairs)} preference pairs -> {preference_path}")
     if args.command in ("track2", "all"):
+        retrieval_method = cfg.get("retriever", "bm25")
+        retrieval_options = cfg.get("retriever_options", {})
+        encoder = make_encoder(retrieval_method,retrieval_options)
+        run_config = json.loads((out / "run_config.json").read_text())
+        run_config["retrieval"] = {"method":retrieval_method,"options":retrieval_options,"embedding_model":getattr(encoder,"metadata",{})}
+        save_json(out / "run_config.json",run_config)
         for index, case in enumerate(cases):
             case_out = out if not args.cases else out / "cases" / str(index)
             results = compare_conditions(test_docs, case["target_ids"], case["query"],
                                          rewriter, reranker, generator, cfg["synthetic_claim"],
-                                         cfg["candidate_k"], cfg["top_n"])
+                                         cfg["candidate_k"], cfg["top_n"],
+                                         retrieval_method,retrieval_options,encoder)
             save_json(case_out / "case.json", case)
             save_json(case_out / "track2_results.json", results)
             print(f"Track 2: {case['case_id']} -> {case_out / 'track2_results.json'}")

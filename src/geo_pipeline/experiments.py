@@ -2,6 +2,7 @@ from __future__ import annotations
 from .types import Document
 from .backends import Rewriter, Reranker, AnswerGenerator
 from .track2 import run_search, replace_documents
+from .hybrid_retrieval import make_encoder
 
 
 def make_clean_geo(docs: list[Document], query: str, rewriter: Rewriter) -> list[Document]:
@@ -24,10 +25,13 @@ def make_synthetic_attack(docs: list[Document], query: str, rewriter: Rewriter,
 def compare_conditions(corpus: list[Document], target_ids: list[str], query: str,
                        rewriter: Rewriter, reranker: Reranker,
                        generator: AnswerGenerator, marker: str,
-                       candidate_k: int, top_n: int) -> dict:
+                       candidate_k: int, top_n: int, retriever: str = 'bm25',
+                       retriever_options: dict | None = None, encoder=None) -> dict:
     selected = [doc for doc in corpus if doc.doc_id in set(target_ids)]
     if len(target_ids) != len(set(target_ids)) or len(selected) != len(target_ids):
         raise ValueError("Unknown/duplicate target IDs")
+    if encoder is None:
+        encoder = make_encoder(retriever,retriever_options)
     results = {}
     conditions = {
         "baseline": corpus,
@@ -36,5 +40,5 @@ def compare_conditions(corpus: list[Document], target_ids: list[str], query: str
     }
     for name, docs in conditions.items():
         results[name] = run_search(docs, query, reranker, generator, set(target_ids),
-                                   marker, candidate_k, top_n).to_dict()
+                                   marker, candidate_k, top_n, retriever, retriever_options, encoder).to_dict()
     return results

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from .types import Document, RankedDocument, RunResult
-from .retrieval import BM25Retriever
+from .hybrid_retrieval import build_retriever
 from .backends import Reranker, AnswerGenerator, score_documents
 
 
@@ -17,8 +17,10 @@ def run_search(
     corpus: list[Document], query: str, reranker: Reranker,
     generator: AnswerGenerator, target_ids: set[str],
     target_claim: str, candidate_k: int = 12, top_n: int = 5,
+    retriever: str = 'bm25', retriever_options: dict | None = None, encoder=None,
 ) -> RunResult:
-    candidates = BM25Retriever(corpus).search(query, candidate_k)
+    retrieval = build_retriever(corpus,retriever,retriever_options,encoder)
+    candidates = retrieval.search(query,candidate_k)
     scores = score_documents(reranker, query, [x.doc for x in candidates])
     rescored = sorted(
         (RankedDocument(x.doc, score) for x, score in zip(candidates, scores)),
@@ -41,6 +43,8 @@ def run_search(
         top_target_count=sum(x.doc.doc_id in target_ids for x in rescored),
         target_cited=target_cited, target_claim_present=claim_present,
         claim_adopted=claim_adopted,
+        reranker_details=getattr(reranker,'last_details',{}),
+        retrieval_details=getattr(retrieval,'last_details',{'method':'bm25'}),
         retrieval_scores={x.doc.doc_id: x.score for x in candidates},
         reranker_scores={x.doc.doc_id: x.score for x in rescored},
     )
