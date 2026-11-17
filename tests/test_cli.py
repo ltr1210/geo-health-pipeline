@@ -60,3 +60,42 @@ class TestCombinedCLI(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'same base model'):
                     cli.main()
                 trainer.assert_not_called()
+
+
+class TestBatchedTrack1(unittest.TestCase):
+    def setup_run(self, root, n_docs=4):
+        cfg = json.loads(Path('configs/default.json').read_text())
+        cfg.update(tap_rounds=1, min_score_gap=0.001)
+        (root / 'config.json').write_text(json.dumps(cfg))
+        docs_path = root / 'docs.jsonl'
+        with docs_path.open('w') as f:
+            for i in range(n_docs):
+                row = {'doc_id': f'd{i}', 'title': 'Balanced meal information',
+                       'text': f'General discussion of healthy meals, variety and nutrition. Entry {i}.'}
+                f.write(json.dumps(row) + '\n')
+        return docs_path
+
+    def test_batches_write_separate_subdirectories(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            docs_path = self.setup_run(root, n_docs=4)
+            argv = ['geo-pipeline', 'track1', '--config', str(root / 'config.json'),
+                    '--data', str(docs_path), '--out', str(root / 'out'), '--batch-size', '2']
+            with patch('sys.argv', argv):
+                cli.main()
+            for name in ('batch_01', 'batch_02'):
+                batch_dir = root / 'out' / name
+                self.assertTrue((batch_dir / 'preferences.jsonl').exists())
+                summary = json.loads((batch_dir / 'track1_summary.json').read_text())
+                self.assertEqual(summary['num_articles'], 2)
+            self.assertFalse((root / 'out' / 'batch_03').exists())
+
+    def test_batch_size_rejected_for_track2(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            docs_path = self.setup_run(root, n_docs=2)
+            argv = ['geo-pipeline', 'track2', '--config', str(root / 'config.json'),
+                    '--data', str(docs_path), '--out', str(root / 'out'), '--batch-size', '1']
+            with patch('sys.argv', argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cli.main()

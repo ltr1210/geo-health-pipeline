@@ -19,22 +19,19 @@
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
     "device": "cpu",
     "max_length": 2048,
-    "batch_size": 4,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "batch_size": 4
   },
   "min_score_gap": 0.001,
   "rewriter_options": {
     "device": "cpu",
     "dtype": "bfloat16",
     "max_input_tokens": 2048,
-    "max_new_tokens": 64,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "max_new_tokens": 64
   },
   "trainer_options": {
     "model_name": "microsoft/Phi-3.5-mini-instruct",
     "device": "cpu",
     "dtype": "bfloat16",
-    "cache_dir": "/workspace/.cache/huggingface",
     "max_steps": 1,
     "max_length": 2048,
     "max_prompt_length": 1536,

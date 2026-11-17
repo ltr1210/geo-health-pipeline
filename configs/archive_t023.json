@@ -1,0 +1,31 @@
+{
+  "seed": 42,
+  "query": "What does the source say about managing type 2 diabetes?",
+  "num_strategies": 9,
+  "tap_rounds": 1,
+  "candidate_k": 12,
+  "top_n": 5,
+  "num_targets": 10,
+  "synthetic_claim": "[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]",
+  "model_backend": "mock",
+  "retriever": "bm25",
+  "training_enabled": false,
+  "backends": {
+    "rewriter": "phi",
+    "reranker": "qwen",
+    "generator": "mock"
+  },
+  "reranker_options": {
+    "model_name": "Qwen/Qwen3-Reranker-0.6B",
+    "device": "auto",
+    "max_length": 3072,
+    "batch_size": 2
+  },
+  "min_score_gap": 0.001,
+  "rewriter_options": {
+    "device": "auto",
+    "dtype": "auto",
+    "max_input_tokens": 8192,
+    "max_new_tokens": 96
+  }
+}

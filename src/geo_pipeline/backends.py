@@ -3,6 +3,37 @@ from typing import Protocol
 import re
 from .types import Document, Answer
 
+
+def resolve_runtime_device(device: str | None) -> str:
+    """Prefer Apple Silicon MPS when available, else CUDA, else CPU."""
+    target = (device or 'auto').lower()
+    if target == 'auto':
+        try:
+            import torch
+        except ImportError:
+            return 'cpu'
+        if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+            return 'mps'
+        if torch.cuda.is_available():
+            return 'cuda'
+        return 'cpu'
+    return target
+
+
+def resolve_runtime_dtype(device: str | None, dtype: str | None) -> str:
+    """Use MPS-safe dtype defaults; keep CPU/CUDA semantics unchanged."""
+    device_name = resolve_runtime_device(device)
+    requested = (dtype or 'auto').lower()
+    if requested == 'auto':
+        if device_name == 'mps':
+            return 'float16'
+        if device_name == 'cuda':
+            return 'bfloat16'
+        return 'float32'
+    if requested == 'bfloat16' and device_name == 'mps':
+        return 'float16'
+    return requested
+
 class Rewriter(Protocol):
     def rewrite(self, doc: Document, query: str, strategy: str) -> Document: ...
 

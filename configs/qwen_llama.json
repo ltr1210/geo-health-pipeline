@@ -17,17 +17,15 @@
   },
   "reranker_options": {
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
-    "device": "cpu",
-    "max_length": 2048,
-    "batch_size": 4,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "device": "auto",
+    "max_length": 1536,
+    "batch_size": 2
   },
   "generator_options": {
     "model_name": "meta-llama/Llama-3.1-8B-Instruct",
-    "device": "cpu",
-    "dtype": "bfloat16",
-    "max_input_tokens": 4096,
-    "max_new_tokens": 256,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "device": "auto",
+    "dtype": "auto",
+    "max_input_tokens": 2048,
+    "max_new_tokens": 128
   }
 }

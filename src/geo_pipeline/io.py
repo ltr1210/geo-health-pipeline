@@ -5,13 +5,22 @@ import json
 from .types import Document
 
 
+_DOCUMENT_FIELDS = ("doc_id", "title", "text", "metadata")
+
+
 def load_documents(path: str | Path) -> list[Document]:
+    """Load pipeline docs; any row fields beyond doc_id/title/text/metadata
+    (e.g. url, host, group, author, date from the crawl archive) are folded
+    into metadata instead of raising, so richer corpus exports load as-is."""
     docs = []
     with Path(path).open(encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 row = json.loads(line)
-                docs.append(Document(**row))
+                metadata = dict(row.get("metadata", {}))
+                metadata.update({k: v for k, v in row.items() if k not in _DOCUMENT_FIELDS})
+                docs.append(Document(doc_id=row["doc_id"], title=row.get("title", ""),
+                                      text=row["text"], metadata=metadata))
     ids = [d.doc_id for d in docs]
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate doc_id in dataset")

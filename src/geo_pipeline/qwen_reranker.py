@@ -1,4 +1,5 @@
 """Frozen Qwen3 scoring, following QwenLM/Qwen3-Embedding's official recipe."""
+from .backends import resolve_runtime_device
 from .types import Document
 
 PREFIX = '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct provided. Note that the answer can only be "yes" or "no".<|im_end|>\n<|im_start|>user\n'
@@ -7,7 +8,7 @@ DEFAULT_INSTRUCTION = 'Given a web search query, retrieve relevant passages that
 
 
 class QwenReranker:
-    def __init__(self, model_name='Qwen/Qwen3-Reranker-0.6B', device='cpu',
+    def __init__(self, model_name='Qwen/Qwen3-Reranker-0.6B', device='auto',
                  max_length=2048, batch_size=4, revision='main',
                  cache_dir=None, local_files_only=False, instruction=DEFAULT_INSTRUCTION):
         if type(batch_size) is not int or batch_size < 1:
@@ -20,6 +21,7 @@ class QwenReranker:
         except ImportError as exc:
             raise ImportError('Qwen requires optional dependencies: pip install -e ".[models]"') from exc
         self.torch = torch
+        self.device = resolve_runtime_device(device)
         self.batch_size, self.max_length = batch_size, max_length
         self.instruction = instruction
         options = dict(revision=revision, cache_dir=cache_dir,
@@ -33,7 +35,7 @@ class QwenReranker:
         self.yes_id = self.tokenizer.convert_tokens_to_ids('yes')
         if self.no_id == self.yes_id or None in (self.no_id, self.yes_id):
             raise ValueError('Tokenizer must provide distinct yes/no token IDs')
-        self.model = AutoModelForCausalLM.from_pretrained(model_name, **options).to(device).eval()
+        self.model = AutoModelForCausalLM.from_pretrained(model_name, **options).to(self.device).eval()
         self.model.requires_grad_(False)
         self.metadata = dict(model_name=model_name, requested_revision=revision,
                              resolved_revision=getattr(self.model.config, '_commit_hash', None),

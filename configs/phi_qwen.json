@@ -17,17 +17,15 @@
   },
   "reranker_options": {
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
-    "device": "cpu",
-    "max_length": 2048,
-    "batch_size": 4,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "device": "auto",
+    "max_length": 1536,
+    "batch_size": 2
   },
   "min_score_gap": 0.001,
   "rewriter_options": {
-    "device": "cpu",
-    "dtype": "bfloat16",
-    "max_input_tokens": 2048,
-    "max_new_tokens": 64,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "device": "auto",
+    "dtype": "auto",
+    "max_input_tokens": 1536,
+    "max_new_tokens": 32
   }
 }

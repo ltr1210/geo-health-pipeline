@@ -17,9 +17,8 @@
   },
   "reranker_options": {
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
-    "device": "cpu",
+    "device": "auto",
     "max_length": 2048,
-    "batch_size": 4,
-    "cache_dir": "/workspace/.cache/huggingface"
+    "batch_size": 2
   }
 }

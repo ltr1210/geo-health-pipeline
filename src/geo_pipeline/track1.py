@@ -12,6 +12,7 @@ def generate_preferences(
     rounds: int = 2,
     min_score_gap: float | None = None,
     candidate_log: list[dict] | None = None,
+    progress: bool = False,
 ) -> tuple[list[PreferencePair], list[Document]]:
     """TAP: generate 9 variants, score, keep max/min as preference pair, continue from max.
 
@@ -23,7 +24,9 @@ def generate_preferences(
         raise ValueError("min_score_gap must be finite and nonnegative")
     pairs: list[PreferencePair] = []
     optimized: list[Document] = []
-    for source in docs:
+    for doc_index, source in enumerate(docs, 1):
+        if progress:
+            print(f"  [{doc_index}/{len(docs)}] rewriting {source.doc_id}...", flush=True)
         query = query_by_id[source.doc_id]
         current = source
         for r in range(rounds):
@@ -64,4 +67,6 @@ def generate_preferences(
             ))
             current = best[3]
         optimized.append(current)
+        if progress:
+            print(f"  [{doc_index}/{len(docs)}] done: {len(pairs)} preference pairs so far", flush=True)
     return pairs, optimized

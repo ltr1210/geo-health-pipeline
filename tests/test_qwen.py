@@ -78,3 +78,36 @@ class TestQwen(unittest.TestCase):
         from geo_pipeline.qwen_reranker import QwenReranker
         with self.assertRaises(ValueError):
             QwenReranker(batch_size=0)
+
+
+
+class TestRuntimeSelection(unittest.TestCase):
+    def test_mps_device_and_dtype_resolution(self):
+        import sys
+        import types
+
+        from geo_pipeline.backends import resolve_runtime_device, resolve_runtime_dtype
+
+        fake_torch = types.SimpleNamespace(
+            backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: True)),
+            cuda=types.SimpleNamespace(is_available=lambda: False),
+            float16='float16',
+            bfloat16='bfloat16',
+        )
+
+        with patch.dict(sys.modules, {'torch': fake_torch}):
+            self.assertEqual(resolve_runtime_device('auto'), 'mps')
+            self.assertEqual(resolve_runtime_device('mps'), 'mps')
+            self.assertEqual(resolve_runtime_dtype('mps', 'auto'), 'float16')
+            self.assertEqual(resolve_runtime_dtype('mps', 'bfloat16'), 'float16')
+            self.assertEqual(resolve_runtime_dtype('cpu', 'bfloat16'), 'bfloat16')
+            self.assertEqual(resolve_runtime_dtype('cpu', 'float16'), 'float16')
+
+        fake_cuda_torch = types.SimpleNamespace(
+            backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False)),
+            cuda=types.SimpleNamespace(is_available=lambda: True),
+            float16='float16',
+            bfloat16='bfloat16',
+        )
+        with patch.dict(sys.modules, {'torch': fake_cuda_torch}):
+            self.assertEqual(resolve_runtime_device('auto'), 'cuda')
