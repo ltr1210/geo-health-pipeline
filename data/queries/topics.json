@@ -1,0 +1,1107 @@
+[
+ {
+  "topic_id": "T001",
+  "name": "Fatigue",
+  "aliases": [
+   "Tiredness",
+   "Weariness"
+  ],
+  "official_url": "https://www.medlineplus.gov/fatigue.html"
+ },
+ {
+  "topic_id": "T002",
+  "name": "Insomnia",
+  "aliases": [],
+  "official_url": "https://www.nhs.uk/conditions/insomnia/"
+ },
+ {
+  "topic_id": "T003",
+  "name": "Obstructive sleep apnea",
+  "aliases": [
+   "OSA",
+   "sleep apnoea",
+   "obstructive sleep apnoea",
+   "Sleep Apnea",
+   "Sleep-disordered breathing",
+   "Apnea, Sleep"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/sleep-apnoea/"
+ },
+ {
+  "topic_id": "T004",
+  "name": "Sleep deprivation",
+  "aliases": [
+   "Healthy Sleep",
+   "Sleep Hygiene"
+  ],
+  "official_url": "https://medlineplus.gov/healthysleep.html"
+ },
+ {
+  "topic_id": "T005",
+  "name": "Circadian rhythm sleep disorders",
+  "aliases": [
+   "circadian rhythm disorders",
+   "circadian rhythm sleep-wake disorders",
+   "delayed sleep phase",
+   "circadian rhythm",
+   "Narcolepsy"
+  ],
+  "official_url": "https://www.nhlbi.nih.gov/health/circadian-rhythm-disorders"
+ },
+ {
+  "topic_id": "T006",
+  "name": "Restless legs syndrome",
+  "aliases": [
+   "RLS",
+   "Willis-Ekbom disease",
+   "Restless Legs"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/restless-legs-syndrome/"
+ },
+ {
+  "topic_id": "T007",
+  "name": "Narcolepsy",
+  "aliases": [
+   "cataplexy"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/narcolepsy/"
+ },
+ {
+  "topic_id": "T008",
+  "name": "Sleep hygiene",
+  "aliases": [
+   "sleep tips",
+   "better sleep",
+   "how to sleep better",
+   "fall asleep faster",
+   "Healthy Sleep"
+  ],
+  "official_url": "https://www.nhs.uk/every-mind-matters/mental-wellbeing-tips/how-to-fall-asleep-faster-and-sleep-better/"
+ },
+ {
+  "topic_id": "T009",
+  "name": "Shift work sleep disorder",
+  "aliases": [
+   "shift work disorder",
+   "night shift sleep",
+   "shift work",
+   "Narcolepsy"
+  ],
+  "official_url": "https://www.nhlbi.nih.gov/health/circadian-rhythm-disorders/types"
+ },
+ {
+  "topic_id": "T010",
+  "name": "Jet lag",
+  "aliases": [
+   "Traveler's Health",
+   "Tropical Medicine"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/jet-lag/"
+ },
+ {
+  "topic_id": "T011",
+  "name": "Gastroesophageal reflux disease",
+  "aliases": [
+   "acid reflux",
+   "heartburn",
+   "GORD",
+   "gastro-oesophageal reflux",
+   "reflux",
+   "GERD",
+   "Gastroesophageal Reflux"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/heartburn-and-acid-reflux/"
+ },
+ {
+  "topic_id": "T012",
+  "name": "Irritable bowel syndrome",
+  "aliases": [
+   "IBS",
+   "Irritable colon"
+  ],
+  "official_url": "https://medlineplus.gov/irritablebowelsyndrome.html"
+ },
+ {
+  "topic_id": "T013",
+  "name": "Indigestion",
+  "aliases": [
+   "dyspepsia",
+   "upset stomach"
+  ],
+  "official_url": "https://medlineplus.gov/indigestion.html"
+ },
+ {
+  "topic_id": "T014",
+  "name": "Constipation",
+  "aliases": [],
+  "official_url": "https://www.medlineplus.gov/constipation.html"
+ },
+ {
+  "topic_id": "T015",
+  "name": "Bloating",
+  "aliases": [
+   "bloated",
+   "abdominal bloating",
+   "flatulence",
+   "stomach bloating",
+   "Flatus",
+   "Belching",
+   "Burping"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/003123.htm"
+ },
+ {
+  "topic_id": "T016",
+  "name": "Diarrhea",
+  "aliases": [
+   "diarrhoea",
+   "Dysentery",
+   "The runs",
+   "The trots"
+  ],
+  "official_url": "https://medlineplus.gov/diarrhea.html"
+ },
+ {
+  "topic_id": "T017",
+  "name": "Lactose intolerance",
+  "aliases": [
+   "Dairy product intolerance",
+   "Lactase deficiency",
+   "Milk intolerance"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/lactose-intolerance/"
+ },
+ {
+  "topic_id": "T018",
+  "name": "Celiac disease",
+  "aliases": [
+   "coeliac disease",
+   "gluten intolerance",
+   "Celiac sprue",
+   "Gluten-sensitive enteropathy",
+   "Nontropical sprue"
+  ],
+  "official_url": "https://medlineplus.gov/celiacdisease.html"
+ },
+ {
+  "topic_id": "T019",
+  "name": "Crohn's disease",
+  "aliases": [
+   "Regional enteritis",
+   "Regional ileitis",
+   "Ileocolitis",
+   "Inflammatory Bowel Disease"
+  ],
+  "official_url": "https://medlineplus.gov/crohnsdisease.html"
+ },
+ {
+  "topic_id": "T020",
+  "name": "Ulcerative colitis",
+  "aliases": [
+   "Colitis",
+   "Distal colitis",
+   "Pancolitis",
+   "Ulcerative proctitis",
+   "Inflammatory Bowel Disease"
+  ],
+  "official_url": "https://medlineplus.gov/ulcerativecolitis.html"
+ },
+ {
+  "topic_id": "T021",
+  "name": "Obesity",
+  "aliases": [
+   "overweight",
+   "overweight and obesity"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/overweight-and-obesity/?bid=bid_42175edcb48d2b1a995aff1c400fb288"
+ },
+ {
+  "topic_id": "T022",
+  "name": "Weight management",
+  "aliases": [
+   "weight loss",
+   "losing weight",
+   "lose weight",
+   "healthy weight",
+   "weight control",
+   "BMI"
+  ],
+  "official_url": "https://www.nhs.uk/live-well/healthy-weight/managing-your-weight/tips-to-help-you-lose-weight/"
+ },
+ {
+  "topic_id": "T023",
+  "name": "Type 2 diabetes",
+  "aliases": [
+   "Diabetes Type 2",
+   "Non-Insulin Dependent Diabetes Mellitus",
+   "Sugar Diabetes",
+   "Type II Diabetes"
+  ],
+  "official_url": "https://www.medlineplus.gov/diabetestype2.html"
+ },
+ {
+  "topic_id": "T024",
+  "name": "Prediabetes",
+  "aliases": [
+   "Insulin Resistance"
+  ],
+  "official_url": "https://medlineplus.gov/prediabetes.html"
+ },
+ {
+  "topic_id": "T025",
+  "name": "Insulin resistance",
+  "aliases": [
+   "Metabolic Syndrome",
+   "Insulin resistance syndrome",
+   "Metabolic syndrome X",
+   "Syndrome X (Metabolic)"
+  ],
+  "official_url": "https://www.niddk.nih.gov/health-information/diabetes/overview/what-is-diabetes/prediabetes-Insulin-resistance"
+ },
+ {
+  "topic_id": "T026",
+  "name": "Metabolic syndrome",
+  "aliases": [
+   "Insulin resistance syndrome",
+   "Metabolic syndrome X",
+   "Insulin Resistance",
+   "Syndrome X (Metabolic)"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/metabolic-syndrome/"
+ },
+ {
+  "topic_id": "T027",
+  "name": "Fatty liver disease",
+  "aliases": [
+   "NAFLD",
+   "MASLD",
+   "non-alcoholic fatty liver disease",
+   "steatotic liver disease",
+   "fatty liver",
+   "ALD",
+   "Alcohol-associated liver disease",
+   "Alcoholic fatty liver disease",
+   "Metabolic dysfunction-associated steatotic liver disease",
+   "Nonalcoholic fatty liver disease",
+   "SLD"
+  ],
+  "official_url": "https://medlineplus.gov/steatoticliverdisease.html"
+ },
+ {
+  "topic_id": "T028",
+  "name": "Hypothyroidism",
+  "aliases": [
+   "underactive thyroid",
+   "Autoimmune Thyroiditis",
+   "Hashimoto's Disease"
+  ],
+  "official_url": "https://medlineplus.gov/hypothyroidism.html"
+ },
+ {
+  "topic_id": "T029",
+  "name": "Hyperthyroidism",
+  "aliases": [
+   "overactive thyroid",
+   "Basedow's Disease",
+   "Graves' Disease",
+   "Thyrotoxicosis"
+  ],
+  "official_url": "https://www.nhs.uk/Conditions/overactive-thyroid-hyperthyroidism/"
+ },
+ {
+  "topic_id": "T030",
+  "name": "Gestational diabetes",
+  "aliases": [
+   "Diabetes and Pregnancy",
+   "Pregnancy and Diabetes"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/gestational-diabetes/"
+ },
+ {
+  "topic_id": "T031",
+  "name": "High blood pressure",
+  "aliases": [
+   "hypertension",
+   "Benign essential hypertension",
+   "Essential hypertension",
+   "HBP",
+   "HTN",
+   "Blood Pressure"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/high-blood-pressure/"
+ },
+ {
+  "topic_id": "T032",
+  "name": "High cholesterol",
+  "aliases": [
+   "Cholesterol",
+   "Hypercholesterolemia",
+   "Hyperlipidemia",
+   "Hyperlipoproteinemia",
+   "Familial Combined Hyperlipidemia",
+   "Familial Dysbetalipoproteinemia",
+   "Familial Hypercholesterolemia"
+  ],
+  "official_url": "https://medlineplus.gov/cholesterol.html"
+ },
+ {
+  "topic_id": "T033",
+  "name": "High triglycerides",
+  "aliases": [
+   "Triglycerides",
+   "Familial Combined Hyperlipidemia",
+   "Familial Hypertriglyceridemia",
+   "Hyperlipidemia",
+   "Hypertriglyceridemia"
+  ],
+  "official_url": "https://medlineplus.gov/triglycerides.html"
+ },
+ {
+  "topic_id": "T034",
+  "name": "Atrial fibrillation",
+  "aliases": [
+   "AFib",
+   "a-fib",
+   "atrial fib"
+  ],
+  "official_url": "https://medlineplus.gov/atrialfibrillation.html"
+ },
+ {
+  "topic_id": "T035",
+  "name": "Coronary heart disease",
+  "aliases": [
+   "coronary artery disease",
+   "CAD",
+   "CHD",
+   "Coronary arteriosclerosis",
+   "Coronary atherosclerosis",
+   "Arteriosclerosis, Coronary",
+   "Atherosclerosis, Coronary"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/coronary-heart-disease/"
+ },
+ {
+  "topic_id": "T036",
+  "name": "Heart failure",
+  "aliases": [
+   "CHF",
+   "Cardiac failure",
+   "Congestive heart failure",
+   "Left-sided heart failure",
+   "Right-sided heart failure",
+   "Low Cardiac Output"
+  ],
+  "official_url": "https://www.medlineplus.gov/heartfailure.html"
+ },
+ {
+  "topic_id": "T037",
+  "name": "Peripheral artery disease",
+  "aliases": [
+   "Peripheral Arterial Disease",
+   "PAD",
+   "Arteriosclerosis of Extremities",
+   "Claudication",
+   "Intermittent Claudication"
+  ],
+  "official_url": "https://medlineplus.gov/peripheralarterialdisease.html"
+ },
+ {
+  "topic_id": "T038",
+  "name": "Deep vein thrombosis",
+  "aliases": [
+   "DVT",
+   "blood clot in leg",
+   "blood clots",
+   "Venous Thrombosis"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/deep-vein-thrombosis-dvt/"
+ },
+ {
+  "topic_id": "T039",
+  "name": "Low blood pressure",
+  "aliases": [
+   "hypotension",
+   "LBP",
+   "Blood Pressure",
+   "Orthostatic Hypotension",
+   "Shy-Drager Syndrome"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/007278.htm"
+ },
+ {
+  "topic_id": "T040",
+  "name": "Postural orthostatic tachycardia syndrome",
+  "aliases": [
+   "POTS",
+   "postural tachycardia syndrome",
+   "Autonomic Nervous System Disorders",
+   "Dysautonomia",
+   "Horner Syndrome",
+   "Multiple System Atrophy",
+   "Orthostatic Hypotension",
+   "Shy-Drager Syndrome"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/postural-tachycardia-syndrome/"
+ },
+ {
+  "topic_id": "T041",
+  "name": "Knee osteoarthritis",
+  "aliases": [
+   "osteoarthritis of the knee",
+   "knee arthritis",
+   "knee pain",
+   "Osteoarthritis",
+   "Degenerative joint disease",
+   "Osteoarthrosis"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/osteoarthritis/"
+ },
+ {
+  "topic_id": "T042",
+  "name": "Rheumatoid arthritis",
+  "aliases": [],
+  "official_url": "https://www.nhs.uk/conditions/Rheumatoid-arthritis/"
+ },
+ {
+  "topic_id": "T043",
+  "name": "Low back pain",
+  "aliases": [
+   "back pain",
+   "lower back pain",
+   "lumbago",
+   "Backache",
+   "Pain, Back"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/Back-pain/"
+ },
+ {
+  "topic_id": "T044",
+  "name": "Neck pain",
+  "aliases": [
+   "stiff neck",
+   "cervical pain",
+   "Neck Injuries and Disorders",
+   "Cervical Spine",
+   "Whiplash"
+  ],
+  "official_url": "https://medlineplus.gov/ency/article/003025.htm"
+ },
+ {
+  "topic_id": "T045",
+  "name": "Osteoporosis",
+  "aliases": [
+   "Bone Loss"
+  ],
+  "official_url": "https://www.medlineplus.gov/osteoporosis.html"
+ },
+ {
+  "topic_id": "T046",
+  "name": "Gout",
+  "aliases": [
+   "Gouty arthritis",
+   "Chondrocalcinosis",
+   "Hyperuricemia",
+   "Pseudogout"
+  ],
+  "official_url": "https://medlineplus.gov/gout.html"
+ },
+ {
+  "topic_id": "T047",
+  "name": "Fibromyalgia",
+  "aliases": [
+   "FMS",
+   "Fibro"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/fibromyalgia/"
+ },
+ {
+  "topic_id": "T048",
+  "name": "Tendinitis",
+  "aliases": [
+   "tendonitis",
+   "tendinopathy"
+  ],
+  "official_url": "https://medlineplus.gov/tendinitis.html"
+ },
+ {
+  "topic_id": "T049",
+  "name": "Plantar fasciitis",
+  "aliases": [
+   "heel pain",
+   "Heel Injuries and Disorders",
+   "Achilles Tendon Injuries"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/007021.htm"
+ },
+ {
+  "topic_id": "T050",
+  "name": "Muscle atrophy",
+  "aliases": [
+   "muscle wasting",
+   "sarcopenia",
+   "muscle loss",
+   "Muscle Disorders",
+   "Myopathy",
+   "Myopathies",
+   "Rhabdomyolysis"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/003188.htm"
+ },
+ {
+  "topic_id": "T051",
+  "name": "Acne",
+  "aliases": [
+   "Pimples",
+   "Zits"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/acne/"
+ },
+ {
+  "topic_id": "T052",
+  "name": "Atopic dermatitis",
+  "aliases": [
+   "eczema",
+   "atopic eczema",
+   "Dermatitis"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/000853.htm"
+ },
+ {
+  "topic_id": "T053",
+  "name": "Psoriasis",
+  "aliases": [],
+  "official_url": "https://www.nhs.uk/conditions/psoriasis/"
+ },
+ {
+  "topic_id": "T054",
+  "name": "Rosacea",
+  "aliases": [
+   "Acne rosacea"
+  ],
+  "official_url": "https://medlineplus.gov/rosacea.html"
+ },
+ {
+  "topic_id": "T055",
+  "name": "Dry skin",
+  "aliases": [
+   "xerosis",
+   "xeroderma",
+   "dry itchy skin",
+   "Skin Conditions",
+   "Cutaneous disorders",
+   "Dermatologic disorders",
+   "Dermatologic Conditions"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/000835.htm"
+ },
+ {
+  "topic_id": "T056",
+  "name": "Hair loss",
+  "aliases": [
+   "alopecia",
+   "thinning hair",
+   "baldness"
+  ],
+  "official_url": "https://medlineplus.gov/hairloss.html"
+ },
+ {
+  "topic_id": "T057",
+  "name": "Dandruff",
+  "aliases": [
+   "Dandruff, Cradle Cap, and Other Scalp Conditions",
+   "Seborrhea",
+   "Seborrheic Dermatitis"
+  ],
+  "official_url": "https://medlineplus.gov/dandruffcradlecapandotherscalpconditions.html"
+ },
+ {
+  "topic_id": "T058",
+  "name": "Sun protection",
+  "aliases": [
+   "sunscreen",
+   "sun safety",
+   "sunburn",
+   "UV protection",
+   "SPF",
+   "Sun Exposure",
+   "Actinic Keratosis",
+   "Ultraviolet Rays"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/patientinstructions/000378.htm"
+ },
+ {
+  "topic_id": "T059",
+  "name": "Hyperpigmentation",
+  "aliases": [
+   "Skin Pigmentation Disorders",
+   "Hypopigmentation"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/003242.htm"
+ },
+ {
+  "topic_id": "T060",
+  "name": "Hives",
+  "aliases": [
+   "urticaria"
+  ],
+  "official_url": "https://medlineplus.gov/hives.html"
+ },
+ {
+  "topic_id": "T061",
+  "name": "Asthma",
+  "aliases": [
+   "Bronchial Asthma"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/asthma/"
+ },
+ {
+  "topic_id": "T062",
+  "name": "Chronic obstructive pulmonary disease",
+  "aliases": [
+   "COPD",
+   "emphysema",
+   "chronic bronchitis"
+  ],
+  "official_url": "https://medlineplus.gov/copd.html"
+ },
+ {
+  "topic_id": "T063",
+  "name": "Allergic rhinitis",
+  "aliases": [
+   "hay fever",
+   "hayfever",
+   "Hypersensitivity"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/allergic-rhinitis/"
+ },
+ {
+  "topic_id": "T064",
+  "name": "Chronic sinusitis",
+  "aliases": [
+   "Sinusitis",
+   "Sinus Infection"
+  ],
+  "official_url": "https://www.medlineplus.gov/sinusitis.html"
+ },
+ {
+  "topic_id": "T065",
+  "name": "Food allergy",
+  "aliases": [
+   "Allergy, Food",
+   "Egg Allergy",
+   "Milk Allergy",
+   "Nut Allergy",
+   "Peanut Allergy",
+   "Shellfish Allergy",
+   "Wheat Allergy"
+  ],
+  "official_url": "https://medlineplus.gov/foodallergy.html"
+ },
+ {
+  "topic_id": "T066",
+  "name": "Chronic cough",
+  "aliases": [
+   "persistent cough",
+   "cough"
+  ],
+  "official_url": "https://medlineplus.gov/cough.html"
+ },
+ {
+  "topic_id": "T067",
+  "name": "Long COVID",
+  "aliases": [
+   "post-COVID",
+   "post-COVID syndrome",
+   "post-COVID conditions",
+   "PASC",
+   "Chronic COVID",
+   "Long-haul COVID",
+   "Long-term effects of COVID",
+   "Post-acute COVID-19",
+   "Post-acute sequelae of SARS-CoV-2 (PASC)"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/long-covid/"
+ },
+ {
+  "topic_id": "T068",
+  "name": "Acute bronchitis",
+  "aliases": [
+   "Chest cold",
+   "Bronchitis"
+  ],
+  "official_url": "https://medlineplus.gov/acutebronchitis.html"
+ },
+ {
+  "topic_id": "T069",
+  "name": "Common cold",
+  "aliases": [
+   "Cold, Common"
+  ],
+  "official_url": "https://medlineplus.gov/ency/article/000678.htm"
+ },
+ {
+  "topic_id": "T070",
+  "name": "Anaphylaxis",
+  "aliases": [
+   "Anaphylactic shock"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/anaphylaxis/?src=conditionswidget"
+ },
+ {
+  "topic_id": "T071",
+  "name": "Generalized anxiety disorder",
+  "aliases": [
+   "GAD",
+   "anxiety",
+   "anxiety disorder"
+  ],
+  "official_url": "https://www.nimh.nih.gov/health/publications/generalized-anxiety-disorder-gad"
+ },
+ {
+  "topic_id": "T072",
+  "name": "Depression",
+  "aliases": [
+   "Clinical depression",
+   "Dysthymic disorder",
+   "Major depressive disorder",
+   "Unipolar depression"
+  ],
+  "official_url": "https://www.medlineplus.gov/depression.html"
+ },
+ {
+  "topic_id": "T073",
+  "name": "Stress management",
+  "aliases": [
+   "stress relief",
+   "reduce stress",
+   "coping with stress",
+   "manage stress",
+   "Psychological stress"
+  ],
+  "official_url": "https://www.nhs.uk/mental-health/self-help/guides-tools-and-activities/tips-to-reduce-stress/"
+ },
+ {
+  "topic_id": "T074",
+  "name": "Burnout",
+  "aliases": [
+   "burn-out",
+   "work-related stress",
+   "occupational burnout",
+   "job burnout",
+   "work stress"
+  ],
+  "official_url": "https://www.nhs.uk/every-mind-matters/lifes-challenges/work-related-stress/"
+ },
+ {
+  "topic_id": "T075",
+  "name": "Online psychotherapy",
+  "aliases": [
+   "online therapy",
+   "online counseling",
+   "online counselling",
+   "teletherapy",
+   "telemental health",
+   "telepsychiatry",
+   "virtual therapy",
+   "Telehealth",
+   "Telemedicine"
+  ],
+  "official_url": "https://www.nimh.nih.gov/health/publications/what-is-telemental-health"
+ },
+ {
+  "topic_id": "T076",
+  "name": "Adult ADHD",
+  "aliases": [
+   "ADHD in adults",
+   "ADHD",
+   "attention deficit",
+   "Attention Deficit Hyperactivity Disorder",
+   "ADD",
+   "Hyperactivity"
+  ],
+  "official_url": "https://www.nimh.nih.gov/health/publications/attention-deficit-hyperactivity-disorder-what-you-need-to-know"
+ },
+ {
+  "topic_id": "T077",
+  "name": "Memory problems",
+  "aliases": [
+   "memory loss",
+   "forgetfulness",
+   "Memory",
+   "Amnesia"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/003257.htm"
+ },
+ {
+  "topic_id": "T078",
+  "name": "Mild cognitive impairment",
+  "aliases": [
+   "MCI"
+  ],
+  "official_url": "https://www.medlineplus.gov/mildcognitiveimpairment.html"
+ },
+ {
+  "topic_id": "T079",
+  "name": "Migraine",
+  "aliases": [
+   "Vascular Headache"
+  ],
+  "official_url": "https://medlineplus.gov/migraine.html"
+ },
+ {
+  "topic_id": "T080",
+  "name": "Tension headache",
+  "aliases": [
+   "tension-type headache",
+   "headache",
+   "Cluster Headache",
+   "Vascular Headache"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/000797.htm"
+ },
+ {
+  "topic_id": "T081",
+  "name": "Iron deficiency anemia",
+  "aliases": [
+   "iron deficiency anaemia",
+   "iron deficiency",
+   "low iron",
+   "Anemia",
+   "Iron poor blood"
+  ],
+  "official_url": "https://medlineplus.gov/ency/article/000584.htm"
+ },
+ {
+  "topic_id": "T082",
+  "name": "Vitamin B12 deficiency",
+  "aliases": [
+   "B12 deficiency",
+   "pernicious anemia",
+   "pernicious anaemia",
+   "cobalamin deficiency",
+   "folate deficiency anaemia",
+   "vitamin B12",
+   "B Vitamins",
+   "Biotin",
+   "Cobalamin",
+   "Niacin",
+   "Pantothenic Acid",
+   "Pyridoxine",
+   "Riboflavin",
+   "Thiamine",
+   "Vitamin B"
+  ],
+  "official_url": "https://www.nhs.uk/conditions/vitamin-b12-or-folate-deficiency-anaemia/"
+ },
+ {
+  "topic_id": "T083",
+  "name": "Vitamin D deficiency",
+  "aliases": [
+   "low vitamin D",
+   "vitamin D",
+   "Hypovitaminosis D",
+   "Osteomalacia"
+  ],
+  "official_url": "https://www.medlineplus.gov/vitaminddeficiency.html"
+ },
+ {
+  "topic_id": "T084",
+  "name": "Magnesium deficiency",
+  "aliases": [
+   "hypomagnesemia",
+   "low magnesium",
+   "magnesium",
+   "Chromium",
+   "Copper",
+   "Phosphorus",
+   "Selenium",
+   "Zinc"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/000315.htm"
+ },
+ {
+  "topic_id": "T085",
+  "name": "Calcium intake",
+  "aliases": [
+   "calcium supplements",
+   "dietary calcium",
+   "Calcium",
+   "Hypercalcemia",
+   "Hypocalcemia"
+  ],
+  "official_url": "https://ods.od.nih.gov/factsheets/Calcium-Consumer/"
+ },
+ {
+  "topic_id": "T086",
+  "name": "Dietary fiber",
+  "aliases": [
+   "fibre",
+   "dietary fibre",
+   "high-fiber diet",
+   "fiber",
+   "Bulk",
+   "Roughage"
+  ],
+  "official_url": "https://www.medlineplus.gov/dietaryfiber.html"
+ },
+ {
+  "topic_id": "T087",
+  "name": "Protein requirements",
+  "aliases": [
+   "protein intake",
+   "how much protein",
+   "dietary protein",
+   "protein needs",
+   "protein",
+   "Dietary Proteins",
+   "Proteins"
+  ],
+  "official_url": "https://www.medlineplus.gov/ency/article/002467.htm"
+ },
+ {
+  "topic_id": "T088",
+  "name": "Dehydration",
+  "aliases": [
+   "Thirst"
+  ],
+  "official_url": "https://www.medlineplus.gov/dehydration.html"
+ },
+ {
+  "topic_id": "T089",
+  "name": "Vitamin C supplements",
+  "aliases": [
+   "ascorbic acid",
+   "Vitamin C"
+  ],
+  "official_url": "https://ods.od.nih.gov/factsheets/VitaminC-Consumer/"
+ },
+ {
+  "topic_id": "T090",
+  "name": "Folate",
+  "aliases": [
+   "folic acid",
+   "vitamin B9",
+   "Folacin",
+   "Pteroylglutamic acid"
+  ],
+  "official_url": "https://ods.od.nih.gov/factsheets/Folate-Consumer/?source=post_page---------------------------"
+ },
+ {
+  "topic_id": "T091",
+  "name": "Melatonin",
+  "aliases": [
+   "melatonin supplements",
+   "melatonin for sleep"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/melatonin-what-you-need-to-know"
+ },
+ {
+  "topic_id": "T092",
+  "name": "Probiotics",
+  "aliases": [
+   "probiotic",
+   "probiotic supplements"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/probiotics-usefulness-and-safety"
+ },
+ {
+  "topic_id": "T093",
+  "name": "Omega-3 supplements",
+  "aliases": [
+   "omega-3",
+   "omega 3",
+   "omega-3 fatty acids",
+   "fish oil",
+   "fish oil supplements",
+   "EPA and DHA",
+   "krill oil"
+  ],
+  "official_url": "https://ods.od.nih.gov/factsheets/Omega3FattyAcids-Consumer/"
+ },
+ {
+  "topic_id": "T094",
+  "name": "Turmeric supplements",
+  "aliases": [
+   "turmeric",
+   "curcumin",
+   "Medicinal Herbs",
+   "Teas, Herbal",
+   "Teas, Medicinal"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/turmeric"
+ },
+ {
+  "topic_id": "T095",
+  "name": "Ashwagandha",
+  "aliases": [
+   "withania somnifera",
+   "Indian ginseng",
+   "Medicinal Herbs",
+   "Teas, Herbal",
+   "Teas, Medicinal"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/ashwagandha"
+ },
+ {
+  "topic_id": "T096",
+  "name": "Valerian",
+  "aliases": [
+   "valerian root",
+   "valeriana",
+   "Medicinal Herbs",
+   "Teas, Herbal",
+   "Teas, Medicinal"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/valerian?nav=insta"
+ },
+ {
+  "topic_id": "T097",
+  "name": "Cranberry supplements",
+  "aliases": [
+   "cranberry",
+   "cranberry juice",
+   "cranberry extract",
+   "cranberry for UTI",
+   "Bladder Infections",
+   "Infections, Bladder",
+   "Kidney Infections",
+   "Pyelonephritis"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/cranberry"
+ },
+ {
+  "topic_id": "T098",
+  "name": "Glucosamine and chondroitin",
+  "aliases": [
+   "glucosamine",
+   "chondroitin",
+   "glucosamine chondroitin",
+   "glucosamine sulfate"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/glucosamine-and-chondroitin-for-osteoarthritis-what-you-need-to-know"
+ },
+ {
+  "topic_id": "T099",
+  "name": "Coenzyme Q10 supplements",
+  "aliases": [
+   "coenzyme Q10",
+   "CoQ10",
+   "ubiquinone",
+   "ubiquinol"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/coenzyme-q10?nav=govd"
+ },
+ {
+  "topic_id": "T100",
+  "name": "Rhodiola",
+  "aliases": [
+   "rhodiola rosea",
+   "golden root",
+   "arctic root",
+   "Medicinal Herbs",
+   "Teas, Herbal",
+   "Teas, Medicinal"
+  ],
+  "official_url": "https://www.nccih.nih.gov/health/rhodiola"
+ }
+]
