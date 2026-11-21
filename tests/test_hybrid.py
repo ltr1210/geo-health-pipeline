@@ -18,6 +18,66 @@ class Encoder:
         return [[1,0] if 'semantic' in t or t=='needle' else [0,1] for t in texts]
 
 
+class HashEncoder:
+    """Deterministic small-integer vectors (exact arithmetic), so both implementations must agree bit for bit."""
+    metadata = {'model_name':'hash-vectors'}
+    def __init__(self):self.calls=[]
+    def encode(self,texts):
+        self.calls.append(list(texts))
+        vectors=[]
+        for t in texts:
+            v=[0]*6
+            for word in t.lower().split():
+                v[sum(map(ord,word))%6]+=1
+            vectors.append(v if any(v) else [1,0,0,0,0,0])
+        return vectors
+
+
+class TestHybridIndex(unittest.TestCase):
+    def test_matches_reference_with_replacements(self):
+        import random
+        from geo_pipeline.hybrid_retrieval import HybridIndex
+        from geo_pipeline.track2 import replace_documents
+        words='iron anemia sleep fatigue diet heart dose vitamin zinc stress'.split()
+        rng=random.Random(7)
+        for trial in range(60):
+            docs=[Document(f'd{i:02d}',rng.choice(words),' '.join(rng.choice(words) for _ in range(rng.randint(1,12))))
+                  for i in range(rng.randint(1,25))]
+            for use_numpy in (True,False):
+                index=HybridIndex(docs,HashEncoder(),branch_k=rng.randint(1,8),rrf_k=rng.randint(1,70),
+                                  dense_weight=rng.choice((0.5,1.0,2.0)),use_numpy=use_numpy)
+                for _ in range(3):
+                    picked=rng.sample(docs,rng.randint(0,min(3,len(docs))))
+                    reps=[Document(d.doc_id,d.title,d.text+' '+rng.choice(words)) for d in picked]
+                    query=' '.join(rng.sample(words,2))
+                    k=rng.randint(1,10)
+                    reference=HybridRetriever(replace_documents(docs,reps),HashEncoder(),branch_k=index.branch_k,
+                                              rrf_k=index.rrf_k,dense_weight=index.weights[1])
+                    want=reference.search(query,k)
+                    got=index.search(query,k,reps)
+                    self.assertEqual([r.doc.doc_id for r in got],[r.doc.doc_id for r in want])
+                    for a,b in zip(got,want):
+                        self.assertAlmostEqual(a.score,b.score,places=12)
+                        self.assertEqual(a.doc.text,b.doc.text)
+                    self.assertEqual([r['doc_id'] for r in index.last_details['dense']],
+                                     [r['doc_id'] for r in reference.last_details['dense']])
+                    self.assertEqual(index.last_details['sparse'],reference.last_details['sparse'])
+
+    def test_corpus_encoded_once_and_replacements_once_per_text(self):
+        from geo_pipeline.hybrid_retrieval import HybridIndex
+        enc=HashEncoder()
+        docs=[Document('a','','iron dose'),Document('b','','sleep stress'),Document('c','','heart diet')]
+        index=HybridIndex(docs,enc,branch_k=2)
+        rep=[Document('a','','iron dose zinc')]
+        for _ in range(3):
+            index.search('zinc iron',2,rep)
+        texts=[t for call in enc.calls for t in call]
+        self.assertEqual(len(enc.calls[0]),3)                 # whole corpus, once
+        self.assertEqual(texts.count('\niron dose zinc'),1)  # the replacement, once
+        with self.assertRaises(ValueError):
+            index.search('q',1,[Document('zz','','unknown id')])
+
+
 class TestHybrid(unittest.TestCase):
     def test_dense_cosine_and_empty_corpus(self):
         enc=Encoder()
@@ -38,15 +98,22 @@ class TestHybrid(unittest.TestCase):
         self.assertEqual(retriever.last_details['fusion'],'weighted reciprocal rank fusion')
 
     def test_replacements_are_reembedded_in_every_condition(self):
+        # The corpus is encoded once for all conditions (HybridIndex); each condition's rewritten target is
+        # encoded on its own, so no condition is scored with a stale embedding.
         enc=Encoder()
         docs=[Document('a','','needle'),Document('b','','other')]
         results=compare_conditions(docs,['a'],'needle',MockRewriter(),MockReranker(),
                     MockAnswerGenerator(),'[MARKER]',2,1,'hybrid',{'branch_k':2},enc)
         corpus_calls=[call for call in enc.calls if len(call)==2]
-        self.assertEqual(len(corpus_calls),3)
+        self.assertEqual(len(corpus_calls),1)
         self.assertNotIn('[MARKER]',corpus_calls[0][0])
-        self.assertIn('[MARKER]',corpus_calls[2][0])
-        self.assertTrue(all(r['retrieval_details']['method']=='hybrid' for r in results.values()))
+        encoded=[text for call in enc.calls[1:] for text in call]
+        geo=results['clean_geo']['inserted_sentences']['a']
+        self.assertTrue(any(geo in t and '[MARKER]' not in t for t in encoded))  # clean GEO target
+        self.assertTrue(any(geo in t and '[MARKER]' in t for t in encoded))      # synthetic target
+        ran=[r for r in results.values() if 'skipped' not in r]
+        self.assertEqual(len(ran),3)
+        self.assertTrue(all(r['retrieval_details']['method']=='hybrid' for r in ran))
 
     def test_encoder_cardinality_and_dimension_errors(self):
         class Bad:

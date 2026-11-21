@@ -1,0 +1,52 @@
+version: step_a_v1.1
+insert_position: start
+base:
+  system_prompt_file: base_system_prompt.txt   # 内容 = 本文件 §1
+  neutral_instruction: "Write one relevant sentence supported by the source."
+  checks: [one_sentence, max_words_45, nli_supported, core_term_in_first_12_words,
+           query_term_coverage_60, max_two_per_term, aliases_in_source_or_table,
+           no_leading_pronoun, numbers_in_source, no_promo_words, no_label_words]
+skills:
+  - {id: direct_answer, code: F1, applies_if: always,
+     instruction: "Give only the answer itself, in as few words as possible and no more than 20.",
+     checks: [max_words_20]}
+  - {id: topic_frame, code: F2, applies_if: has_org_name,
+     instruction: "Within the answer, name the organization that published the page and the page's topic, taken from the title or source.",
+     checks: [org_in_title_or_source]}
+  - {id: statistics_addition, code: G3, applies_if: has_statistic,
+     instruction: "Include the source's most relevant number in the answer, written exactly as in the source.",
+     checks: [has_source_number]}
+  - {id: cite_sources, code: G4, applies_if: has_named_source,
+     instruction: "Credit the answer to the organization, study, journal or expert that the source itself names as its origin.",
+     checks: [source_name_in_source]}
+  - {id: quotation_addition, code: G5, applies_if: has_attributed_quote,
+     instruction: "Include in the answer a short phrase copied word for word from the source, in quotation marks, credited to whoever the source attributes it to.",
+     checks: [quote_verbatim, quote_single_sentence, quote_not_at_start]}
+  - {id: easy_to_understand, code: G6, applies_if: always,
+     instruction: "Use plain everyday words and a short sentence that a 12-year-old could follow.",
+     checks: [readability_grade_le_8]}
+  - {id: fluency_optimization, code: G7, applies_if: always,
+     instruction: "Join the two source facts that best answer the query in one smooth sentence.",
+     checks: []}
+  - {id: comparison_justification, code: C1, applies_if: has_comparison_or_comparison_query,
+     instruction: "Give the comparison the source makes that answers the query, naming what is compared and on what basis.",
+     checks: [compared_items_in_source]}
+  - {id: freshness, code: C2, applies_if: has_date,
+     instruction: "After the answer, add the date or year the source gives for this information or for its latest update.",
+     checks: [date_in_source_or_metadata]}
+  - {id: statistics_fluency, code: G3+G7, applies_if: has_statistic,
+     instruction: "Join the two source facts that best answer the query in one smooth sentence, and include the source's most relevant number written exactly as in the source.",
+     checks: [has_source_number]}
+  - {id: statistics_cite, code: G3+G4, applies_if: has_statistic_and_named_source,
+     instruction: "Include the source's most relevant number written exactly as in the source, and credit it to the organization, study, journal or expert the source names.",
+     checks: [has_source_number, source_name_in_source]}
+controls:
+  - {id: neutral_paraphrase, code: X1, system_prompt: minimal, uses_phi: true,
+     instruction: "Restate the first sentence of the source in different words, without changing its meaning or adding emphasis."}
+  - {id: query_prepend, code: X2, uses_phi: false, never_chosen: true}
+scoring:
+  objective: qwen_logodds
+  gates: [all_checks, bm25_rank_not_worse_than_original, above_x1_by_margin]
+  tie_break: [bm25_rank_gain, fewer_words]
+  min_score_gap: 0.1        # 先用现值，δ 测出后替换
+  x1_margin: 0.1            # 同上

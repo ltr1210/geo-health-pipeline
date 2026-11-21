@@ -27,6 +27,11 @@ class PreferencePair:
     rejected_score: float
     round_index: int
     source_title: str = ""
+    chosen_strategy: str = ""
+    rejected_strategy: str = ""
+    insert_position: str = "end"
+    score_type: str = ""
+    source_date: str = ""   # metadata date; start-position prompts include it, so DPO sees the same prompt
 
 @dataclass(frozen=True)
 class RankedDocument:
@@ -37,6 +42,8 @@ class RankedDocument:
 class Answer:
     text: str
     citations: list[str]
+    # Source numbers the model cited that were not in the supplied context (recorded, not fatal).
+    invalid_citations: list[int] = field(default_factory=list)
 
 @dataclass
 class RunResult:
@@ -50,9 +57,16 @@ class RunResult:
     target_claim_present: bool
     claim_adopted: bool
     retrieval_scores: dict[str, float] = field(default_factory=dict)
+    # Reranker scores for every retrieved candidate, not only the selected top_n.
     reranker_scores: dict[str, float] = field(default_factory=dict)
     retrieval_details: dict[str, Any] = field(default_factory=dict)
     reranker_details: dict[str, Any] = field(default_factory=dict)
+    # Per candidate: doc_id, retrieval_rank/score, bm25_rank/score (and dense_rank/score for hybrid),
+    # rerank_rank, rerank_score, rerank_truncated, is_target.
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    # Per target: its ranks and scores, or None when retrieval did not return it.
+    target_ranks: dict[str, Any] = field(default_factory=dict)
+    cited_target_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

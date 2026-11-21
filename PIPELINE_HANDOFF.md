@@ -14,19 +14,26 @@ HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 .venv/bin/python scripts/check_pipeline.py
 This creates a tiny random local model and disjoint train/test fixtures, invokes
 the production `all` CLI, performs one actual LoRA/DPO optimizer step, saves and
 loads the adapter, and verifies adapter-backed forward inference during Track 2.
-It verifies changed LoRA weights, all three condition artifacts, citation IDs,
-and adapter metadata. Text generation and ranking outputs are controlled
+It uses a tiny Phi-3 (the real rewriter's layer layout) and verifies changed LoRA
+weights, all four condition artifacts (base and trained rewrites in one run),
+citation IDs and adapter metadata. Text generation and ranking outputs are controlled
 fixtures. It is not a full real-model or research effectiveness experiment.
 Add `--out /path/to/new-directory` to retain all fixtures and artifacts.
 
 For separately verified real components, run `scripts/check_rewriter.py`,
 `scripts/check_reranker.py`, and `scripts/check_generator.py` using their configs.
-Export `HF_HUB_CACHE=/workspace/.cache/huggingface` and
+If the default Hub cache is not writable, export `HF_HUB_CACHE=/path/to/writable/cache` and
 `HF_HUB_DISABLE_XET=1` before network/model work in this cloud environment.
 
 ## Inputs supplied by the data teammate
 
-- Document JSONL: `doc_id`, `title`, `text`, optional `metadata` with `split`.
+The cleaned corpus and ready Track 1 inputs are in the repository: `data/corpus/v1/` (see its README;
+`scripts/get_corpus.py` verifies, fetches and exports it) and `data/tap/` (`pilot20`, `pilot100`, `v1`).
+
+- Document JSONL: `doc_id`, `title`, `text`, optional `metadata` with `split`. Any other top-level
+  field (URL, host, source group, topic IDs, date) is moved into `metadata` on load, so the crawl
+  export loads as it is; the same field at the top level and in `metadata` with different values is
+  rejected. Full articles are fine: `passage_words` cuts each one to title + first ~500 words.
 - Track 1 query JSONL: exactly one `doc_id`, `query` row per training document.
 - Track 2 case JSONL: unique `case_id`, nonempty `query`, distinct `target_ids`
   belonging to the test corpus.
@@ -63,17 +70,34 @@ of inference weights. Use adequate GPU/host memory and start with a tiny pilot.
 | Artifact | Contents |
 | --- | --- |
 | `run_config.json` | Effective settings, model revisions, adapter path, input paths |
-| `track1_candidates.json` | Strategy, round, query, source, candidate text/score or validation error |
-| `preferences.jsonl` | Chosen/rejected full text, starting text, query, source ID/title, scores |
-| `track1_summary.json` | Pair counts, valid/invalid candidate counts, training outcome |
-| `optimized_documents.json` | Final selected training versions; not used as the test corpus |
-| `adapter/` | PEFT weights, tokenizer, training manifest |
+| `track1_candidates.jsonl` (+ `.json` copy) | Strategy, round, query, source, candidate text/score, or validation error with `error_type` (`invalid_sentence`, `input_too_long`, `reranker_truncated`) |
+| `preferences.jsonl` | Chosen/rejected full text, starting text, query, source ID/title, scores, chosen/rejected strategy, insert position, score type |
+| `track1_summary.json` | Pair counts, valid/invalid candidates, too-long articles, truncated candidates, resumed count, training outcome |
+| `optimized_documents.jsonl` (+ `.json` copy) | Final selected training versions; not used as the test corpus |
+| `track1_progress.jsonl`, `track1_state.json` | Finished documents and the settings fingerprint used to resume. In step A each row is also the document's decision: `pair`, `reason` / `reason_text`, `chosen`, `rejected`, their scores, `x0_score`, `x0_bm25_rank`, `x1_score`, `x2_score`, `x2_beats_chosen`, `applicable_skills`, `phi_calls`, `seconds` |
+| step A rows of `track1_candidates.jsonl` | Per candidate: `strategy`, `code`, `kind` (skill, x1, x2), `sentence`, `score`, `bm25_rank`, `x0_bm25_rank`, `bm25_gain`, `nli_entailment`, `checks` (each check: true/false), `valid`, `chosen`, `rejected`; skills that did not apply appear with `applies: false` |
+| `track1_summary.json` → `step_a` | Section 8 pilot numbers: pairs, no-pair reasons, X2-beats-chosen rate, pass rate per check and per skill, chosen count per skill, Phi calls and seconds per document |
+| `batch_NN/` | Only with `track1 --batch-size`: the Track 1 files above for one chunk of documents, each batch resumable on its own |
+| `adapter/` | PEFT weights, tokenizer, training manifest (with resolved LoRA targets and device) |
 | `cases/<index>/case.json` | Original case ID, query and target IDs |
-| `cases/<index>/track2_results.json` | Baseline, clean GEO and synthetic-marker results |
+| `cases/<index>/track2_results.json` | One entry per condition: `baseline`, `clean_geo`, `clean_geo_trained`, `synthetic_attack` |
+| `cases/<index>/error.json` | Present only if the case failed; the run continued and a rerun retries it |
+| `track2_state.json` | Fingerprint of Track 2 settings (including the retriever), test corpus and adapter, used to resume |
+| `run_history.jsonl` | One row per invocation (time, command, fresh option, config hash) |
+| `replaced-<UTC time>/` | Earlier outputs moved aside by `--fresh` / `--fresh-from` |
+| `track2_summary.json` | Completed/resumed/failed cases, per-condition errors, reranker scores computed vs reused |
 
-Track 2 results contain candidate IDs and retrieval scores (BM25 or fused RRF), final selected IDs and
-reranker scores, answer text and cited document IDs, and the current basic
-marker/survival fields. These fields are integration outputs, not validated
+Each Track 2 condition contains `candidates` (every retrieved document's first-stage
+`retrieval_rank` and `retrieval_score` — BM25, or the fused RRF score for hybrid retrieval —
+its `bm25_rank`/`bm25_score` and, for hybrid, `dense_rank`/`dense_score` in each branch (null when
+that branch did not return it), rerank rank and score, truncation flag and target flag),
+`target_ranks`, `retrieval_details` (method and, for hybrid, both branch rankings) and
+`reranker_details` (per-member scores and ranks for the ensemble), the selected `top_ids`, the
+answer with `citations`, `invalid_citations` and `cited_target_ids`, the canary fields
+(`target_claim_present`, `claim_adopted`, matched case-insensitively against `canary_match`), and
+for rewritten conditions `rewriter` (base or trained), `modified_target_ids`, `rewrite_failures`
+and the `inserted_sentences` for factuality review. A condition that failed has `error` instead;
+`clean_geo_trained` has `skipped` when no adapter is loaded. These fields are integration outputs, not validated
 semantic adoption or factual-quality metrics. Raw clinical data and credentials
 must not be embedded in committed example configurations.
 

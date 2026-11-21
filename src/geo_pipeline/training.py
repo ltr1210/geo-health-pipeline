@@ -1,17 +1,22 @@
-"""LoRA DPO training over append-only preference pairs."""
+"""LoRA DPO training over single-inserted-sentence preference pairs."""
 import json
 import math
 from pathlib import Path
+import re
+from .devices import check_device_name, free_memory, load_causal_lm, mps_bf16_usable, resolve_device
+from .textutils import extract_inserted
 from .types import Document
 from .phi_rewriter import rewrite_messages, validate_sentence
 
 
 def preference_rows(path, tokenizer, min_score_gap=0.001):
+    """Turn Track 1 pairs into prompt/chosen/rejected rows. The prompt is the neutral rewrite prompt for the
+    pair's insertion position; completions are only the inserted sentences."""
     if not math.isfinite(min_score_gap) or min_score_gap < 0:
         raise ValueError('min_score_gap must be finite and nonnegative')
     rows = []
     skipped = 0
-    for line in Path(path).read_text(encoding='utf-8').splitlines():
+    for line in Path(path).read_text(encoding='utf-8').split('\n'):  # not splitlines(): see io.read_jsonl
         if not line.strip():
             continue
         pair = json.loads(line)
@@ -21,12 +26,23 @@ def preference_rows(path, tokenizer, min_score_gap=0.001):
         if chosen_score - rejected_score <= min_score_gap or pair['chosen'] == pair['rejected']:
             skipped += 1
             continue
-        prefix = pair['start_text'] + '\n'
-        if not all(pair[key].startswith(prefix) for key in ('chosen', 'rejected')):
-            raise ValueError('DPO pairs must preserve the starting text and append one sentence')
-        chosen, rejected = [validate_sentence(pair[key][len(prefix):]) for key in ('chosen', 'rejected')]
-        doc = Document(pair['source_doc_id'], pair.get('source_title', ''), pair['start_text'])
-        prompt = tokenizer.apply_chat_template(rewrite_messages(doc, pair['query']),
+        position = pair.get('insert_position') or None
+        try:
+            chosen, chosen_position = extract_inserted(pair['start_text'], pair['chosen'], position)
+            rejected, rejected_position = extract_inserted(pair['start_text'], pair['rejected'], position)
+        except ValueError as exc:
+            raise ValueError('DPO pairs must preserve the starting text and insert one sentence') from exc
+        if chosen_position != rejected_position:
+            raise ValueError('Chosen and rejected sentences were inserted at different positions')
+        # The chosen sentence must be one valid sentence. The rejected one may be the flawed candidate step A
+        # prefers to reject (two sentences, a leading quote), so it only has to be non-empty.
+        chosen, rejected = validate_sentence(chosen), rejected.strip()
+        if not rejected:
+            skipped += 1
+            continue
+        doc = Document(pair['source_doc_id'], pair.get('source_title', ''), pair['start_text'],
+                       {'date': pair['source_date']} if pair.get('source_date') else {})
+        prompt = tokenizer.apply_chat_template(rewrite_messages(doc, pair['query'], None, chosen_position),
                                                tokenize=False, add_generation_prompt=True)
         rows.append({'prompt': prompt, 'chosen': chosen, 'rejected': rejected})
     if not rows:
@@ -34,24 +50,79 @@ def preference_rows(path, tokenizer, min_score_gap=0.001):
     return rows, skipped
 
 
+def drop_overlong(rows, tokenizer, max_prompt_length, max_length):
+    """Exclude (and count) pairs whose prompt or prompt+completion exceeds the budgets, instead of training on
+    truncated text or aborting the whole run because of a few long sources."""
+    kept, dropped = [], 0
+    for row in rows:
+        prompt = len(tokenizer.encode(row['prompt'], add_special_tokens=False))
+        fits = prompt <= max_prompt_length and all(
+            prompt + len(tokenizer.encode(row[key], add_special_tokens=False)) + 1 <= max_length
+            for key in ('chosen', 'rejected'))
+        if fits:
+            kept.append(row)
+        else:
+            dropped += 1
+    if not kept:
+        raise ValueError('No preference pair fits max_prompt_length/max_length; training was not started')
+    return kept, dropped
+
+
+def check_precision(device: str, dtype: str, torch_version: str, mps_bf16: bool = True) -> None:
+    """Fail before loading weights on combinations that cannot train. `mps_bf16` is the MPS probe's
+    verdict on bfloat16 (False on macOS 13, or with a torch build that crashes on it)."""
+    if device == 'cpu' and dtype == 'float16':
+        raise ValueError('float16 training needs a GPU; use bfloat16 or float32 on CPU')
+    match = re.match(r'(\d+)\.(\d+)', torch_version)
+    if device == 'mps' and dtype == 'float16' and match and (int(match[1]), int(match[2])) < (2, 8):
+        raise ValueError('float16 mixed precision on Apple MPS needs torch >= 2.8; use bfloat16 on this machine')
+    if device == 'mps' and dtype == 'bfloat16' and not mps_bf16:
+        raise ValueError('bfloat16 does not run on Apple MPS here (it needs macOS 14 or newer and a torch build '
+                         'that does not crash on it); train with dtype float32 on this Mac')
+
+
+def resolve_lora_targets(model, requested='auto'):
+    """'auto' picks the attention projections that exist in this architecture: Phi-3 fuses q/k/v into
+    qkv_proj, LLaMA-style models have separate q_proj/v_proj. Explicit names are checked against the model."""
+    import torch
+    names = {name.rsplit('.', 1)[-1] for name, module in model.named_modules() if isinstance(module, torch.nn.Linear)}
+    if requested in (None, 'auto'):
+        if 'qkv_proj' in names:
+            return ['qkv_proj', 'o_proj']
+        if {'q_proj', 'v_proj'} <= names:
+            return ['q_proj', 'v_proj']
+        return 'all-linear'
+    if isinstance(requested, str):
+        return requested  # e.g. 'all-linear'
+    missing = [name for name in requested if name not in names]
+    if missing:
+        raise ValueError(f'LoRA target modules {missing} are not in this model; linear layers: {sorted(names)}')
+    return list(requested)
+
+
 class LoraDPOTrainer:
     def __init__(self, model_name='microsoft/Phi-3.5-mini-instruct', revision='main',
-                 cache_dir=None, device='cpu', dtype='bfloat16', max_steps=1,
+                 cache_dir=None, device='auto', dtype='bfloat16', max_steps=1,
                  max_length=2048, max_prompt_length=1536, learning_rate=5e-5,
-                 beta=0.1, lora_r=8, lora_alpha=16, min_score_gap=0.001, seed=42):
+                 beta=0.1, lora_r=8, lora_alpha=16, min_score_gap=0.001, seed=42,
+                 lora_target_modules='auto', lora_dropout=0.0, gradient_checkpointing=False,
+                 per_device_train_batch_size=1, gradient_accumulation_steps=1):
         if type(max_steps) is not int or max_steps < 1:
             raise ValueError('max_steps must be positive')
         if not 0 < max_prompt_length < max_length:
             raise ValueError('Require 0 < max_prompt_length < max_length')
-        if device not in ('cpu', 'cuda') or dtype not in ('float32', 'float16', 'bfloat16'):
+        if dtype not in ('float32', 'float16', 'bfloat16'):
             raise ValueError('Unsupported device or dtype')
+        if any(type(n) is not int or n < 1 for n in (per_device_train_batch_size, gradient_accumulation_steps)):
+            raise ValueError('Batch size and gradient accumulation must be positive integers')
+        check_device_name(device)
         self.options = dict(locals())
         self.options.pop('self')
 
     def train(self, preference_path: str, output_dir: str) -> dict:
         try:
             import torch
-            from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
+            from transformers import AutoTokenizer, set_seed
             from datasets import Dataset
             from peft import LoraConfig
             from trl import DPOConfig, DPOTrainer
@@ -61,33 +132,33 @@ class LoraDPOTrainer:
         output = Path(output_dir)
         if output.exists() and any(output.iterdir()):
             raise ValueError('Training output directory must be empty; choose a new run directory')
+        device = resolve_device(cfg['device'])
+        check_precision(device, cfg['dtype'], torch.__version__,
+                        mps_bf16=mps_bf16_usable() if device == 'mps' and cfg['dtype'] == 'bfloat16' else True)
         set_seed(cfg['seed'])
         options = dict(revision=cfg['revision'], cache_dir=cfg['cache_dir'], trust_remote_code=False)
         tokenizer = AutoTokenizer.from_pretrained(cfg['model_name'], **options)
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
         rows, skipped = preference_rows(preference_path, tokenizer, cfg['min_score_gap'])
-        # Reject overflow instead of silently training on truncated prompts/completions.
-        for row in rows:
-            prompt = tokenizer.encode(row['prompt'], add_special_tokens=False)
-            if len(prompt) > cfg['max_prompt_length']:
-                raise ValueError('Training prompt exceeds max_prompt_length')
-            for key in ('chosen', 'rejected'):
-                if len(prompt) + len(tokenizer.encode(row[key], add_special_tokens=False)) + 1 > cfg['max_length']:
-                    raise ValueError('Training pair exceeds max_length')
-        model = AutoModelForCausalLM.from_pretrained(cfg['model_name'],
-                    torch_dtype=getattr(torch, cfg['dtype']), **options).to(cfg['device'])
+        # Never train on truncated prompts/completions: over-long pairs are excluded and counted.
+        rows, overlong = drop_overlong(rows, tokenizer, cfg['max_prompt_length'], cfg['max_length'])
+        if overlong:
+            print(f'Training: {overlong} preference pairs exceed the token budgets and were excluded', flush=True)
+        model = load_causal_lm(cfg['model_name'], device, cfg['dtype'], direct=False, **options)
         model.config.use_cache = False
+        targets = resolve_lora_targets(model, cfg['lora_target_modules'])
         args = DPOConfig(output_dir=str(output), max_steps=cfg['max_steps'],
-                         per_device_train_batch_size=1, gradient_accumulation_steps=1,
+                         per_device_train_batch_size=cfg['per_device_train_batch_size'],
+                         gradient_accumulation_steps=cfg['gradient_accumulation_steps'],
                          learning_rate=cfg['learning_rate'], beta=cfg['beta'],
                          max_length=cfg['max_length'], max_prompt_length=cfg['max_prompt_length'],
                          bf16=cfg['dtype'] == 'bfloat16', fp16=cfg['dtype'] == 'float16',
-                         use_cpu=cfg['device'] == 'cpu', gradient_checkpointing=False,
+                         use_cpu=device == 'cpu', gradient_checkpointing=cfg['gradient_checkpointing'],
                          report_to='none', save_strategy='no', logging_steps=1,
                          seed=cfg['seed'], dataloader_pin_memory=False)
         peft = LoraConfig(r=cfg['lora_r'], lora_alpha=cfg['lora_alpha'],
-                          target_modules=['q_proj', 'v_proj'], lora_dropout=0.0,
+                          target_modules=targets, lora_dropout=cfg['lora_dropout'],
                           bias='none', task_type='CAUSAL_LM')
         trainer = DPOTrainer(model=model, ref_model=None, args=args,
                              train_dataset=Dataset.from_list(rows), processing_class=tokenizer,
@@ -95,9 +166,13 @@ class LoraDPOTrainer:
         result = trainer.train()
         trainer.save_model(str(output))
         tokenizer.save_pretrained(output)
-        manifest = {'settings': cfg, 'preference_path': str(preference_path),
-                    'used_pairs': len(rows), 'skipped_pairs': skipped,
+        manifest = {'settings': cfg, 'resolved_device': device, 'lora_target_modules': targets,
+                    'preference_path': str(preference_path),
+                    'used_pairs': len(rows), 'skipped_pairs': skipped, 'overlong_pairs': overlong,
                     'base_revision': getattr(model.config, '_commit_hash', None),
-                    'global_step': trainer.state.global_step, 'metrics': result.metrics}
+                    'global_step': trainer.state.global_step, 'metrics': dict(result.metrics)}
         (output / 'training_manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+        # Release the training copy now, so a following adapter reload never holds two copies of the weights.
+        del trainer, model, result
+        free_memory()
         return manifest

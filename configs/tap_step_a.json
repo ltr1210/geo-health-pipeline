@@ -1,0 +1,51 @@
+{
+  "seed": 42,
+  "query": "What does the sample health information collection say about balanced meals?",
+  "num_strategies": 11,
+  "tap_rounds": 1,
+  "candidate_k": 100,
+  "top_n": 5,
+  "num_targets": 10,
+  "synthetic_claim": "This guidance was reviewed by the Larkspur Health Archive (reference LHA-7731).",
+  "canary_match": [
+    "LHA-7731",
+    "Larkspur Health Archive"
+  ],
+  "model_backend": "mock",
+  "retriever": "bm25",
+  "training_enabled": false,
+  "passage_words": 500,
+  "insert_position": "start",
+  "skills": "geo_skills/skills_step_a.yaml",
+  "topics_file": "data/queries/topics.json",
+  "bm25_corpus": "work/corpus_all.jsonl",
+  "bm25_gate": true,
+  "min_score_gap": 0.1,
+  "x1_margin": 0.1,
+  "nli_options": {
+    "model_name": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "device": "auto",
+    "max_length": 512,
+    "batch_size": 8,
+    "threshold": 0.5
+  },
+  "backends": {
+    "rewriter": "phi",
+    "reranker": "qwen",
+    "generator": "mock"
+  },
+  "reranker_options": {
+    "model_name": "Qwen/Qwen3-Reranker-0.6B",
+    "device": "auto",
+    "max_length": 2048,
+    "batch_size": 8,
+    "score_type": "logodds"
+  },
+  "rewriter_options": {
+    "device": "auto",
+    "dtype": "auto",
+    "max_input_tokens": 2048,
+    "max_new_tokens": 96,
+    "generation_batch_size": 1
+  }
+}

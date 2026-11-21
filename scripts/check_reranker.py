@@ -20,10 +20,12 @@ def main():
             Document('unrelated', 'Ocean wildlife', 'Octopuses have eight arms and live in the ocean.')]
     query = 'What is the capital of France?'
     scores = reranker.score_many(query, docs)
-    assert all(math.isfinite(s) and 0 <= s <= 1 for s in scores), scores
+    assert all(math.isfinite(s) for s in scores), scores
+    if reranker.metadata.get('score_type') == 'probability':
+        assert all(0 <= s <= 1 for s in scores), scores
     assert scores[0] > scores[1], scores
     scalar = reranker.score(query, docs[0])
-    assert abs(scalar - scores[0]) < 1e-4, (scalar, scores)
+    assert abs(scalar - scores[0]) <= 1e-3 * max(1.0, abs(scores[0])), (scalar, scores)
     result = run_search(docs, query, reranker, generator, {'relevant'}, '[MARKER]', 2, 1,
                         retriever=config.get('retriever','bm25'), retriever_options=config.get('retriever_options'))
     assert result.top_ids == ['relevant'], result.top_ids

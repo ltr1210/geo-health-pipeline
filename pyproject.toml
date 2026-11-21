@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geo-health-pipeline"
-version = "0.1.0"
+version = "0.2.0"
 description = "Research prototype for GEO rewriting and retrieval-grounded evaluation"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-models = ["torch>=2.6,<3", "transformers>=4.51,<5"]
+models = ["torch>=2.6,<3", "transformers>=4.51,<5", "accelerate>=1,<2", "numpy>=1.24"]
 
-training = ["torch>=2.6,<3", "transformers>=4.56.1,<5", "trl>=0.24,<0.25", "peft>=0.17,<0.18", "accelerate>=1,<2"]
+training = ["torch>=2.6,<3", "transformers>=4.56.1,<5", "trl>=0.24,<0.25", "peft>=0.17,<0.18", "accelerate>=1,<2", "datasets>=2.18"]
 
 [project.scripts]
 geo-pipeline = "geo_pipeline.cli:main"
