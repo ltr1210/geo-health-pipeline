@@ -9,17 +9,37 @@ from .types import Document
 from .phi_rewriter import rewrite_messages, validate_sentence
 
 
+def pair_prompt_input(pair: dict) -> tuple[str, str]:
+    """(prompt_input, what Phi was told) for a Track 1 pair: its query, or for a topic pair only its topic."""
+    prompt_input = pair.get('prompt_input') or 'query'
+    if prompt_input == 'topic':
+        subject = pair.get('topic') or ''
+    elif prompt_input == 'query':
+        subject = pair.get('query') or ''
+    else:
+        raise ValueError(f'Unknown prompt_input {prompt_input!r} in a preference pair')
+    if not subject.strip():
+        raise ValueError(f'A {prompt_input} pair needs its {prompt_input} (the text Phi was told)')
+    return prompt_input, subject
+
+
 def preference_rows(path, tokenizer, min_score_gap=0.001):
     """Turn Track 1 pairs into prompt/chosen/rejected rows. The prompt is the neutral rewrite prompt for the
-    pair's insertion position; completions are only the inserted sentences."""
+    pair's insertion position, with the pair's query or, for topic pairs, only its topic; completions are only the
+    inserted sentences. A file must not mix query and topic pairs (Track 2 rewrites with one kind of prompt)."""
     if not math.isfinite(min_score_gap) or min_score_gap < 0:
         raise ValueError('min_score_gap must be finite and nonnegative')
     rows = []
     skipped = 0
+    kinds = set()
     for line in Path(path).read_text(encoding='utf-8').split('\n'):  # not splitlines(): see io.read_jsonl
         if not line.strip():
             continue
         pair = json.loads(line)
+        prompt_input, subject = pair_prompt_input(pair)
+        kinds.add(prompt_input)
+        if len(kinds) > 1:
+            raise ValueError('The preference file mixes query and topic pairs; train on one kind')
         chosen_score, rejected_score = pair['chosen_score'], pair['rejected_score']
         if not all(math.isfinite(s) for s in (chosen_score, rejected_score)):
             raise ValueError('Preference scores must be finite')
@@ -42,12 +62,21 @@ def preference_rows(path, tokenizer, min_score_gap=0.001):
             continue
         doc = Document(pair['source_doc_id'], pair.get('source_title', ''), pair['start_text'],
                        {'date': pair['source_date']} if pair.get('source_date') else {})
-        prompt = tokenizer.apply_chat_template(rewrite_messages(doc, pair['query'], None, chosen_position),
+        prompt = tokenizer.apply_chat_template(rewrite_messages(doc, subject, None, chosen_position,
+                                                                prompt_input=prompt_input),
                                                tokenize=False, add_generation_prompt=True)
         rows.append({'prompt': prompt, 'chosen': chosen, 'rejected': rejected})
     if not rows:
         raise ValueError('No usable preference pairs remain; training was not started')
     return rows, skipped
+
+
+def prompt_input_of(path) -> str:
+    """The prompt_input of a preference file (preference_rows refuses a file that mixes them)."""
+    for line in Path(path).read_text(encoding='utf-8').split('\n'):
+        if line.strip():
+            return pair_prompt_input(json.loads(line))[0]
+    return 'query'
 
 
 def drop_overlong(rows, tokenizer, max_prompt_length, max_length):
@@ -167,7 +196,7 @@ class LoraDPOTrainer:
         trainer.save_model(str(output))
         tokenizer.save_pretrained(output)
         manifest = {'settings': cfg, 'resolved_device': device, 'lora_target_modules': targets,
-                    'preference_path': str(preference_path),
+                    'preference_path': str(preference_path), 'prompt_input': prompt_input_of(preference_path),
                     'used_pairs': len(rows), 'skipped_pairs': skipped, 'overlong_pairs': overlong,
                     'base_revision': getattr(model.config, '_commit_hash', None),
                     'global_step': trainer.state.global_step, 'metrics': dict(result.metrics)}

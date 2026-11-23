@@ -167,9 +167,15 @@ def tap(args) -> None:
             q = json.loads(line)
             questions[q['topic_id']].append(q)
     wanted = set(args.topics.split(',')) if args.topics else set(questions)
+    excluded = set()
+    for path in map(Path, args.exclude):
+        path = path / 'train.jsonl' if path.is_dir() else path
+        excluded |= {json.loads(l)['doc_id'] for l in path.read_text(encoding='utf-8').split('\n') if l.strip()}
     candidates = collections.defaultdict(list)
     for row in rows(directory):
         meta = row['metadata']
+        if row['doc_id'] in excluded:
+            continue
         if meta['split'] == 'train' and meta['topic_match'] in ('title', 'url') and meta['topic'] in wanted:
             candidates[meta['topic']].append(row)
     out.mkdir(parents=True)
@@ -188,7 +194,7 @@ def tap(args) -> None:
                                      ensure_ascii=False) + '\n')
             selection[topic] = len(picked)
     info = {'corpus': manifest(directory)['version'], 'per_topic': args.per_topic, 'query_rule': args.query_rule,
-            'seed': args.seed, 'documents': sum(selection.values()), 'topics': selection,
+            'seed': args.seed, 'excluded_from': args.exclude, 'documents': sum(selection.values()), 'topics': selection,
             'topics_below_per_topic': short,
             'rule': 'train split, topic from title or URL; hosts in rotation, title matches first; '
                     'one question per passage ranked by BM25 within the topic'}
@@ -217,6 +223,8 @@ def main(argv=None) -> None:
     p.add_argument('--questions', default=str(DEFAULT_QUESTIONS))
     p.add_argument('--query-rule', choices=('balanced', 'best'), default='balanced')
     p.add_argument('--seed', default='tap-v1')
+    p.add_argument('--exclude', action='append', default=[],
+                   help='train.jsonl (or its directory) whose passages must not be picked again; repeatable')
     args = ap.parse_args(argv)
     if args.command == 'verify':
         sys.exit(0 if verify(Path(args.dir)) else 1)

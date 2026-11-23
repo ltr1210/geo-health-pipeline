@@ -44,7 +44,9 @@ for Track 2) in three 45 MB gzip shards. `data/corpus/README.md` explains how it
 export it (`scripts/get_corpus.py verify | fetch | export | tap`). `data/queries/questions.jsonl` holds the
 team's 1,000 questions (100 topics x 10 intents, not yet semantically reviewed). `data/queries/topics.json`
 holds the topic names and MedlinePlus "also called" names that the checks use. `data/tap/` holds ready Track 1
-inputs: `pilot20`, `pilot100` and `v1` (1,000 passages, 10 per topic).
+inputs: `pilot20`, `pilot100` and `v1` (1,000 passages, 10 per topic, doc-first), `v2` (one passage per
+question, question-first; see below) and `v3` (the v2 passages with only their topic; see "Topic prompts").
+`data/dpo/v1/` keeps the pairs of the doc-first v1 run.
 
 **Step A** (`geo_skills/step_a_skills.md`, skill file `geo_skills/skills_step_a.yaml`).
 
@@ -73,10 +75,32 @@ geo-pipeline track1 --config configs/tap_step_a.json --train-data data/tap/v1/tr
   --queries data/tap/v1/queries.jsonl --out outputs/step-a-v1 --batch-size 100          # full run, resumable per batch
 ```
 
-Before a run, give every passage a question it can answer: `get_corpus.py tap` picks questions by BM25 and
-spreads the intents evenly, which in the pilot gave an article questions it never discusses (then Phi answers
-from its own knowledge and the NLI check rightly fails it). `assign_questions.py` lets the Qwen reranker choose
-among the topic's questions within `--slack` log-odds of the best, least-used intent first.
+**Question first (v2).** A rewrite only matters for a passage the first stage retrieves, so the inputs start
+from the questions:
+
+```bash
+python -I scripts/select_by_retrieval.py --out data/tap/v2      # hybrid first stage, top 200 per question
+bash scripts/run_tap.sh                                          # TAP v2 (defaults: data/tap/v2, outputs/tap-v2)
+python -I scripts/retrieval_effect.py --data data/tap/v2 --run outputs/tap-v2   # first stage before / after
+```
+
+- `select_by_retrieval.py` runs the first stage as Track 2 does for each of the 1,000 questions: hybrid BM25 +
+  MiniLM with rank fusion over all 111,787 passages, settings from `configs/mac_mps.json`.
+- It keeps the train-split passages in each question's top 200 and draws one per question, uniformly, each
+  passage once. No reranker takes part in the choice. `data/tap/val` passages are left out.
+- A passage passes retrieval when it is among the 100 candidates the reranker receives. Passages ranked 101–200
+  do not pass yet; the run shows whether rewriting brings them in. Lower-ranked passages are left out, since they
+  may not match the question at all.
+- `retrieval_effect.py` records every pair's first-stage ranks for the original, the chosen and the rejected
+  version. Retrieval is measured, not used to choose pairs.
+- The MiniLM embeddings of the corpus are cached in `work/embeddings/` (172 MB), so only the first run encodes
+  the corpus (about 25 minutes on the CPU).
+
+**Doc-first (pilots, v1).** `get_corpus.py tap` picks a question per passage by BM25 and spreads the intents
+evenly, and `assign_questions.py` then lets the Qwen reranker choose among the topic's questions within
+`--slack` log-odds of the best. Neither checks retrieval: in the v1 run only 153 of 499 passages were in the BM25
+top 100 for their own question (median rank 315). The reranker choice is also unsuitable for evaluation data,
+because it selects with the model under test.
 
 On Apple MPS the CLI caps PyTorch's memory pool at the recommended working set
 (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=1.0`, low 0.8, unless you set them): with the default 1.7 the first pilot
@@ -90,6 +114,39 @@ reranker, the NLI model and the BM25 index to score, check and pair. With all th
 MPS memory grew past 35 GB. `--step-a-phase generate` and `--step-a-phase score` run the phases as separate
 processes, for example Phi on a CUDA machine and scoring on the Mac (copy `track1_sentences.jsonl` and use the
 same config, data and `--out` name).
+
+**Topic prompts (v3).** In v2, Phi sees the exact question, and the question itself prepended beats Phi's best
+sentence. In v3 Phi is told only the topic name, and each candidate's score is its mean Qwen log-odds over 5 reward
+questions of the topic. The other 5 questions of each topic are held out, to measure transfer:
+
+```bash
+python -I scripts/topic_inputs.py --source data/tap/v2 --out data/tap/v3     # topic, reward questions, split
+CONFIG=configs/tap_topic.json DATA=data/tap/v3 OUT=outputs/tap-v3 bash scripts/run_tap.sh
+python -I scripts/topic_effect.py --data data/tap/v3 --run outputs/tap-v3 --compare outputs/tap-v2   # reward vs held out
+```
+
+The DPO prompt and Track 2 use the topic too (`"prompt_input": "topic"`; Track 2 cases need a `topic`). CHANGELOG.md,
+"TAP v3: topic prompts", has the details.
+
+**Long runs.** `bash scripts/run_tap.sh` runs or resumes a job (defaults: `configs/tap_score.json`, `data/tap/v2`,
+`outputs/tap-v2`, batches of 100; `DATA=data/tap/v1 OUT=outputs/tap-v1` for the v1 run):
+
+- Question-first inputs (`selection.json` has `"question_first": true`) keep their questions. For doc-first
+  inputs, the first run reassigns the questions with the reranker.
+- It keeps the Mac out of idle sleep with one `caffeinate -i` for the whole run, restarts included. A
+  `caffeinate` per process let the Mac fall asleep between two processes. Closing the lid still sleeps the Mac.
+- It writes a timestamped log per attempt to `$OUT/logs/`.
+- It retries a crash after 60 seconds.
+- It starts a fresh Python process every 25 documents (`STOP_AFTER`, passed as `--stop-after`). On MPS the
+  process's CPU memory grows by about 170 MB per document. In the first v1 batch it reached 17 GB, the 36 GB
+  Mac went into swap, and Phi slowed from 5.4 to 8.7 s per sentence. The CLI exits with code 3 after that many
+  documents, and the script starts the next process at once. It also exits after scoring a batch, so Phi is
+  never loaded a second time in one process.
+
+Every finished document is on disk before the next starts, so after sleep, a kill or a reboot the same command
+continues where it stopped, and each batch of 100 has its pairs as soon as it is scored.
+`python -I scripts/tap_status.py outputs/tap-v2` shows progress and the time left. `data/tap/val` (95 passages, none
+from `v1`, `v2` or the pilots) is held out for early stopping. It is still doc-first, with BM25 questions.
 
 `configs/tap_score.json` (`"pair_rule": "score"`) is the plain version: Phi writes one sentence per applicable
 skill, Qwen scores each, the highest-scoring sentence that is one valid sentence is chosen, the lowest is
@@ -154,7 +211,14 @@ scripts/get_corpus.py         verify / fetch / export the corpus, build Track 1 
 scripts/estimate_delta.py     step A delta from three neutral paraphrase wordings
 scripts/report_step_a.py      step A report: section 8 pass rates, X2 vs chosen, sentences
 scripts/assign_questions.py   per passage, a question it can answer (reranker within a slack, intents spread)
+src/geo_pipeline/question_first.py  question-first pools and draws, ranks before/after, embedding cache
+scripts/select_by_retrieval.py  question-first Track 1 inputs from the hybrid first stage (top 200 per question)
+scripts/retrieval_effect.py   first-stage ranks of every pair before and after the rewrite
+scripts/echo_baseline.py      v2 pairs against the question itself prepended (X2), retrieval and Qwen
+scripts/topic_inputs.py       topic-prompt Track 1 inputs (v3): topic, reward questions, held-out split
+scripts/topic_effect.py       v3 pairs on reward and held-out questions, against v2's chosen sentence
 data/corpus/, data/tap/, data/queries/   corpus v1, Track 1 inputs, questions and topic names
+data/dpo/v1/                  preference pairs of the doc-first TAP v1 run
 data/archive/articles.jsonl   100 crawled type 2 diabetes articles (topic T023)
 Makefile                      test, track1 and archive targets
 ```

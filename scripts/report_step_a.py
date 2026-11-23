@@ -92,7 +92,7 @@ def main(argv=None) -> None:
     lines += ['## Documents', '']
     for r in docs:
         rows = by_doc.get(r['doc_id'], [])
-        query = rows[0]['query'] if rows else ''
+        query = (f"[topic] {rows[0]['topic']}" if rows[0].get('topic') else rows[0]['query']) if rows else ''
         lines.append(f"**{r['doc_id'][:12]}** ({r.get('topic_id')}, {r.get('query_id')}) {query}")
         lines.append(f"- X0 {fmt(r.get('x0_score'), 2)} (BM25 #{r.get('x0_bm25_rank')}), X1 {fmt(r.get('x1_score'), 2)}, "
                      f"X2 {fmt(r.get('x2_score'), 2)}; {'pair' if r['pair'] else 'no pair: ' + str(r['reason'])}; "

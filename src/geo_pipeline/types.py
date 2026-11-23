@@ -32,6 +32,12 @@ class PreferencePair:
     insert_position: str = "end"
     score_type: str = ""
     source_date: str = ""   # metadata date; start-position prompts include it, so DPO sees the same prompt
+    # What Phi saw besides the source, so DPO rebuilds the same prompt: "query" (the query above), or "topic": only
+    # the topic name below, and query is empty. A topic pair's scores are the mean reranker score over the
+    # reward questions (their ids below), which Phi never saw.
+    prompt_input: str = "query"
+    topic: str = ""
+    reward_query_ids: tuple[str, ...] = ()
 
 @dataclass(frozen=True)
 class RankedDocument:

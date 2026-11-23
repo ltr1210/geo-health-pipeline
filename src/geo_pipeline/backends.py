@@ -44,11 +44,13 @@ def tokens(text: str) -> set[str]:
 class MockRewriter:
     has_adapter = False
 
-    def __init__(self, insert_position: str = 'end'):
+    def __init__(self, insert_position: str = 'end', prompt_input: str = 'query'):
         if insert_position not in INSERT_POSITIONS:
             raise ValueError(f'insert_position must be one of {INSERT_POSITIONS}')
+        check_prompt_input(prompt_input, insert_position)
         self.insert_position = insert_position
-        self.metadata = {'backend': 'mock', 'insert_position': insert_position}
+        self.prompt_input = prompt_input
+        self.metadata = {'backend': 'mock', 'insert_position': insert_position, 'prompt_input': prompt_input}
 
     def adapter_disabled(self):
         return contextlib.nullcontext()
@@ -139,7 +141,7 @@ class LazyReranker:
         return self.load().score_many(query, docs)
 
 
-from .phi_rewriter import Phi35Rewriter
+from .phi_rewriter import Phi35Rewriter, check_prompt_input  # noqa: E402 (check_prompt_input: MockRewriter)
 
 from .llama_generator import LlamaAnswerGenerator
 
@@ -161,13 +163,16 @@ def build_backends(config: dict, lazy_reranker: bool = False) -> tuple[Rewriter,
         if name not in IMPLEMENTED[role]:
             raise ValueError(f'Unsupported {role} backend: {name!r}. Currently implemented: {", ".join(IMPLEMENTED[role])}')
     position = config.get('insert_position', 'end')
+    prompt_input = config.get('prompt_input', 'query')
     if chosen['rewriter'] == 'phi':
         options = dict(config.get('rewriter_options', {}))
         if options.setdefault('insert_position', position) != position:
             raise ValueError('rewriter_options.insert_position conflicts with insert_position')
+        if options.setdefault('prompt_input', prompt_input) != prompt_input:
+            raise ValueError('rewriter_options.prompt_input conflicts with prompt_input')
         rewriter = Phi35Rewriter(**options)
     else:
-        rewriter = MockRewriter(position)
+        rewriter = MockRewriter(position, prompt_input)
     if lazy_reranker and chosen['reranker'] == 'qwen':
         from .qwen_reranker import QwenReranker
         options = dict(config.get('reranker_options', {}))

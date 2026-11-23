@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,7 @@ from .inputs import load_cases, load_queries, load_query_rows, validate_splits
 from .hybrid_retrieval import build_index, make_encoder
 from .retrieval import BM25Index
 from .io import append_jsonl, keep_rows, load_documents, read_jsonl, save_json, write_json_atomic
+from .phi_rewriter import PROMPT_INPUTS
 from .textutils import INSERT_POSITIONS, to_passage
 from .strategies import STRATEGIES
 from .track1 import generate_preferences
@@ -34,6 +36,16 @@ TRACK1_OUTPUTS = ('track1_state.json',) + tuple(name for name, _ in TRACK1_PROGR
     'track1_candidates.json', 'optimized_documents.json', 'track1_summary.json', 'track1_sentences.jsonl')
 TRACK2_OUTPUTS = ('cases', 'track2_state.json', 'track2_summary.json')
 STAGES = ('track1', 'train', 'track2')
+# Exit code of a run that stopped on purpose to give its memory back (StopForRestart); the same command continues it.
+STOPPED_FOR_RESTART = 3
+
+
+class StopForRestart(Exception):
+    """With --stop-after, this process ends and a fresh one continues. It ends when Phi has written --stop-after
+    documents here, or when Phi was released to score a batch and the next batch would load it again. On MPS the
+    process's CPU memory grows by about 170 MB per document (it reached 17 GB after 100 documents on a 36 GB Mac
+    and pushed it into swap), and a reload puts Phi's weights on top of that, so a long run restarts the process
+    instead. Every finished document is already on disk."""
 
 
 def _now() -> str:
@@ -122,6 +134,11 @@ def main(argv=None) -> None:
                         help="track1 only: process --data in chunks of this size, "
                              "writing out/batch_NN/ subdirectories instead of one combined run "
                              "(each batch resumes on its own)")
+    parser.add_argument("--stop-after", type=int,
+                        help=f"step A: exit with code {STOPPED_FOR_RESTART} once Phi has written this many documents in "
+                             "this process, or (with --batch-size) once a batch is scored and the next one would load "
+                             "Phi again, so a long run can restart and give its memory back; the same command "
+                             "continues (scripts/run_tap.sh does this)")
     args = parser.parse_args(argv)
     if args.fresh and args.fresh_from:
         parser.error('use --fresh or --fresh-from, not both')
@@ -142,6 +159,11 @@ def main(argv=None) -> None:
         parser.error("top_n cannot exceed candidate_k")
     if cfg.get('insert_position', 'end') not in INSERT_POSITIONS:
         parser.error(f"insert_position must be one of {INSERT_POSITIONS}")
+    prompt_input = cfg.get('prompt_input', 'query')
+    if prompt_input not in PROMPT_INPUTS:
+        parser.error(f"prompt_input must be one of {PROMPT_INPUTS}")
+    if prompt_input == 'topic' and cfg.get('insert_position', 'end') != 'start':
+        parser.error('prompt_input "topic" needs insert_position "start"')
     passage_words = cfg.get('passage_words')
     if passage_words is not None and (type(passage_words) is not int or passage_words < 1):
         parser.error("passage_words must be a positive integer or null")
@@ -164,6 +186,11 @@ def main(argv=None) -> None:
             parser.error("--batch-size is only supported for the track1 command")
         if cfg.get("training_enabled"):
             parser.error("--batch-size cannot be combined with training_enabled")
+    if args.stop_after is not None:
+        if args.stop_after < 1:
+            parser.error("--stop-after must be a positive integer")
+        if args.command not in ("track1", "all") or not cfg.get("skills") or args.step_a_phase == "score":
+            parser.error("--stop-after applies to step A sentence writing (a config with skills, track1 or all)")
     if bool(args.train_data) != bool(args.queries):
         parser.error("--train-data and --queries must be supplied together")
     if bool(args.test_data) != bool(args.cases):
@@ -182,8 +209,15 @@ def main(argv=None) -> None:
         validate_splits(train_docs, [])
     elif args.test_data:
         validate_splits([], test_docs)
-    queries = load_queries(args.queries, train_docs) if args.queries else {d.doc_id: cfg["query"] for d in train_docs}
+    # doc_id -> what the rewriter is told: the query, or with topic prompts the topic (those rows hold no question)
+    queries = (load_queries(args.queries, train_docs, 'topic' if prompt_input == 'topic' else 'query') if args.queries
+               else {d.doc_id: cfg["query"] for d in train_docs})
     cases = load_cases(args.cases, test_docs) if args.cases else [{"case_id": "demo", "query": cfg["query"], "target_ids": [d.doc_id for d in test_docs[:cfg["num_targets"]]]}]
+    if prompt_input == 'topic' and args.command in ('track2', 'all'):
+        # Track 2 rewrites the targets as DPO trained: told the case's topic, never its query.
+        untopical = [c['case_id'] for c in cases if not isinstance(c.get('topic'), str) or not c['topic'].strip()]
+        if untopical:
+            parser.error(f'prompt_input "topic": every Track 2 case needs a topic; missing in {untopical[:5]}')
     out = Path(args.out)
     # Preflight: every check that can refuse the run happens before models load and before anything in --out
     # changes, so a refused run leaves the earlier outputs and their run_config.json untouched.
@@ -209,7 +243,8 @@ def main(argv=None) -> None:
         backend_cfg = {**cfg, 'backends': {**cfg.get('backends', {}), 'rewriter': 'mock'}}
     rewriter, reranker, generator = build_backends(backend_cfg, lazy_reranker=bool(step_a))
     if step_a:
-        step_a.update(phase=args.step_a_phase, train_docs=train_docs)
+        step_a.update(phase=args.step_a_phase, train_docs=train_docs, stop_after=args.stop_after,
+                      stop_after_initial=args.stop_after)
     out.mkdir(parents=True, exist_ok=True)
     if archive:
         _archive(out, archive)
@@ -223,18 +258,22 @@ def main(argv=None) -> None:
     append_jsonl(out / 'run_history.jsonl', [{'started_at': run_config['started_at'], 'command': args.command,
                                               'fresh_from': fresh_from, 'batch_size': args.batch_size,
                                               'config_sha1': _sha1(json.dumps(cfg, sort_keys=True))}])
-    if batches is not None:
-        total_pairs = 0
-        for number, batch in enumerate(batches, 1):
-            batch_out = out / batch['name']
-            batch_out.mkdir(parents=True, exist_ok=True)
-            print(f"Track 1 batch {number}/{len(batches)}: {len(batch['docs'])} articles -> {batch_out}", flush=True)
-            total_pairs += _track1(cfg, batch_out, batch['docs'], batch['queries'], rewriter, reranker,
-                                   run_config, batch['plan'], step_a)
-        print(f"Track 1 batches complete: {total_pairs} preference pairs across {len(train_docs)} articles")
-        return
-    if does_track1:
-        _track1(cfg, out, train_docs, queries, rewriter, reranker, run_config, plan1, step_a)
+    try:
+        if batches is not None:
+            total_pairs = 0
+            for number, batch in enumerate(batches, 1):
+                batch_out = out / batch['name']
+                batch_out.mkdir(parents=True, exist_ok=True)
+                print(f"Track 1 batch {number}/{len(batches)}: {len(batch['docs'])} articles -> {batch_out}", flush=True)
+                total_pairs += _track1(cfg, batch_out, batch['docs'], batch['queries'], rewriter, reranker,
+                                       run_config, batch['plan'], step_a)
+            print(f"Track 1 batches complete: {total_pairs} preference pairs across {len(train_docs)} articles")
+            return
+        if does_track1:
+            _track1(cfg, out, train_docs, queries, rewriter, reranker, run_config, plan1, step_a)
+    except StopForRestart as stop:
+        print(f'Stopped on purpose: {stop}; run the same command again to continue', flush=True)
+        sys.exit(STOPPED_FOR_RESTART)
     if does_track2:
         _track2(cfg, args, out, test_docs, cases, conditions, canary_match, rewriter, reranker, generator,
                 run_config, plan2)
@@ -248,6 +287,22 @@ def _repo_path(value) -> Path:
     return path if path.is_absolute() or path.exists() else REPO_ROOT / path
 
 
+def _topic_row_problem(doc_id: str, row: dict) -> str | None:
+    """Why a query row cannot drive a topic-prompt run, or None: it needs the topic Phi is told and the reward
+    questions its candidates are scored against."""
+    if not isinstance(row.get('topic'), str) or not row['topic'].strip():
+        return f'{doc_id} has no topic'
+    reward = row.get('reward_queries')
+    if not isinstance(reward, list) or not reward:
+        return f'{doc_id} has no reward_queries'
+    ids = [q.get('query_id') if isinstance(q, dict) else None for q in reward]
+    if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        return f'{doc_id}: reward_queries need unique query_id values'
+    if not all(isinstance(q.get('query'), str) and q['query'].strip() for q in reward):
+        return f'{doc_id}: every reward query needs its question text'
+    return None
+
+
 def _step_a_inputs(cfg, args, parser, train_docs, passage_words) -> dict:
     """Everything step A reads besides the models, checked before any model loads."""
     from .skills import load_skills
@@ -255,15 +310,23 @@ def _step_a_inputs(cfg, args, parser, train_docs, passage_words) -> dict:
         parser.error('step A (skills) inserts at the start: set insert_position to "start"')
     if cfg.get('pair_rule', 'step_a') not in ('step_a', 'score'):
         parser.error('pair_rule must be "step_a" (the spec\'s gates) or "score" (reranker score only)')
+    prompt_input = cfg.get('prompt_input', 'query')
+    if prompt_input == 'topic' and cfg.get('pair_rule', 'step_a') != 'score':
+        parser.error('prompt_input "topic" needs pair_rule "score" (candidates are scored against several questions)')
+    if prompt_input == 'topic' and not args.queries:
+        parser.error('prompt_input "topic" needs --queries rows with a topic and reward_queries')
     gap, margin = cfg.get('min_score_gap'), cfg.get('x1_margin', cfg.get('min_score_gap'))
     if not all(isinstance(x, (int, float)) and x >= 0 for x in (gap, margin)):
         parser.error('step A needs min_score_gap and x1_margin (nonnegative numbers)')
     skills_path = _repo_path(cfg['skills'])
     skillset = load_skills(skills_path)
+    if skillset.prompt_input != prompt_input:
+        parser.error(f'{skills_path} has {skillset.prompt_input} prompts but the config sets prompt_input '
+                     f'{prompt_input!r}; use the matching skill file or prompt_input')
     topics_path = _repo_path(cfg.get('topics_file', 'data/queries/topics.json'))
     topics = {t['topic_id']: tuple([t['name']] + list(t.get('aliases', [])))
               for t in json.loads(topics_path.read_text(encoding='utf-8'))}
-    query_rows = (load_query_rows(args.queries, train_docs) if args.queries
+    query_rows = (load_query_rows(args.queries, train_docs, 'topic' if prompt_input == 'topic' else 'query') if args.queries
                   else {d.doc_id: {'query': cfg['query']} for d in train_docs})
     corpus_path = args.bm25_corpus or cfg.get('bm25_corpus')
     if corpus_path and not _repo_path(corpus_path).exists():
@@ -281,7 +344,15 @@ def _step_a_inputs(cfg, args, parser, train_docs, passage_words) -> dict:
                    'bm25_corpus': corpus_digest}
     info = {'skills': str(skills_path), 'skills_version': skillset.version, 'skills_digest': skillset.digest,
             'topics_file': str(topics_path), 'bm25_corpus': str(corpus_path) if corpus_path else None,
-            'bm25_corpus_sha1': corpus_digest, 'nli_options': nli_options}
+            'bm25_corpus_sha1': corpus_digest, 'nli_options': nli_options, 'prompt_input': prompt_input}
+    if prompt_input == 'topic':
+        problems = [p for p in (_topic_row_problem(d, query_rows[d]) for d in sorted(query_rows)) if p]
+        if problems:
+            parser.error(f'prompt_input "topic": {len(problems)} query rows cannot be used, e.g. {problems[0]}')
+        # The topic Phi is told and the questions that score it decide every pair, so a resumed run must have the same.
+        told = {d: [r['topic'], [[q['query_id'], q['query']] for q in r['reward_queries']]] for d, r in query_rows.items()}
+        fingerprint['topic_inputs'] = _sha1(json.dumps(told, sort_keys=True))
+        info['reward_queries_per_document'] = sorted({len(r['reward_queries']) for r in query_rows.values()})
     return {'skills': skillset, 'topics': topics, 'query_rows': query_rows,
             'corpus_path': _repo_path(corpus_path) if corpus_path else None, 'passage_words': passage_words,
             'nli_options': nli_options, 'nli_threshold': float(nli_options.get('threshold', 0.5)),
@@ -371,8 +442,15 @@ def _plan_batches(cfg, out, train_docs, queries, size, fresh_from, extra=None):
     return batches, []
 
 
+def _settings(cfg, keys) -> dict:
+    settings = {k: cfg.get(k) for k in keys}
+    if cfg.get('prompt_input', 'query') != 'query':   # added after TAP v2: earlier runs keep their fingerprints
+        settings['prompt_input'] = cfg['prompt_input']
+    return settings
+
+
 def _plan_track1(cfg, out, train_docs, queries, fresh_from, extra=None) -> dict:
-    fingerprint = _sha1(json.dumps({'config': {k: cfg.get(k) for k in TRACK1_KEYS},
+    fingerprint = _sha1(json.dumps({'config': _settings(cfg, TRACK1_KEYS),
                                     'docs': _docs_digest(train_docs),
                                     'queries': sorted(queries.items()), 'step_a': extra}, sort_keys=True))
     plan = {'fingerprint': fingerprint, 'archive': [], 'resume': False, 'train': None}
@@ -416,7 +494,7 @@ def _plan_track1(cfg, out, train_docs, queries, fresh_from, extra=None) -> dict:
 
 
 def _plan_track2(cfg, out, test_docs, fresh_from, plan1) -> dict:
-    base = _sha1(json.dumps({'settings': {k: cfg.get(k) for k in TRACK2_KEYS}, 'docs': _docs_digest(test_docs)},
+    base = _sha1(json.dumps({'settings': _settings(cfg, TRACK2_KEYS), 'docs': _docs_digest(test_docs)},
                             sort_keys=True))
     plan = {'base': base, 'archive': [], 'resume': False}
     if fresh_from:
@@ -475,18 +553,30 @@ def _track1(cfg, out, train_docs, queries, rewriter, reranker, run_config, plan,
             keep_rows(sentences_path, 'doc_id', written)   # repair a line cut off by a crash
         if step_a.get('phase') in (None, 'generate'):
             todo = [d for d in train_docs if d.doc_id not in written and d.doc_id not in done]
+            left = step_a.get('stop_after')   # documents this process may still write (None: no limit)
+            if todo and left is not None and left < 1:
+                raise StopForRestart(f"Phi wrote {step_a['stop_after_initial']} documents in this process")
             if todo:
+                now = todo if left is None else todo[:left]
+                if left is not None and step_a.get('released'):
+                    # In the v1 run, the first documents after such a reload took 82-85 s instead of about 50.
+                    raise StopForRestart('Phi was released to score the last batch; a fresh process loads it again')
                 if hasattr(rewriter, 'ensure_loaded'):
                     rewriter.ensure_loaded()
-                print(f'Step A phase 1: Phi writes the sentences of {len(todo)} documents', flush=True)
-                write_sentences(todo, query_rows, rewriter, step_a['skills'], topics=step_a['topics'], progress=True,
+                print(f'Step A phase 1: Phi writes the sentences of {len(now)} of {len(todo)} documents', flush=True)
+                write_sentences(now, query_rows, rewriter, step_a['skills'], topics=step_a['topics'], progress=True,
                                 controls=cfg.get('pair_rule', 'step_a') != 'score',
                                 on_document=lambda s, record: append_jsonl(sentences_path, [record], durable=True))
+                if left is not None:
+                    step_a['stop_after'] = left - len(now)
+                    if len(now) < len(todo):
+                        raise StopForRestart(f"Phi wrote {step_a['stop_after_initial']} documents in this process")
             if step_a.get('phase') == 'generate':
                 print(f"Step A phase 1 done: {len(read_jsonl(sentences_path))} documents -> {sentences_path}")
                 return 0
-            if hasattr(rewriter, 'release_model'):
+            if hasattr(rewriter, 'release_model') and len(done) < len(train_docs):
                 rewriter.release_model()   # phase 2 needs the memory for the reranker and NLI
+                step_a['released'] = True
         stored = {r['doc_id']: r for r in read_jsonl(sentences_path)} if sentences_path.exists() else {}
         missing = [d.doc_id for d in train_docs if d.doc_id not in done and d.doc_id not in stored]
         if missing:
@@ -598,10 +688,11 @@ def _track2(cfg, args, out, test_docs, cases, conditions, canary_match, rewriter
         cache = ScoreCache(reranker)
         write_json_atomic(case_out / "case.json", case)
         try:
+            topic_prompts = getattr(rewriter, 'prompt_input', 'query') == 'topic'
             results = compare_conditions(index, case["target_ids"], case["query"], rewriter, reranker, generator,
                                          canary, cfg["candidate_k"], cfg["top_n"], conditions=conditions,
                                          canary_match=canary_match, insert_position=cfg.get('insert_position', 'end'),
-                                         score_cache=cache)
+                                         score_cache=cache, rewrite_subject=case['topic'] if topic_prompts else None)
         except ValueError as exc:
             write_json_atomic(case_out / 'error.json', {'case_id': case['case_id'], 'error': f'{type(exc).__name__}: {exc}'})
             summary['errors'].append({'case_id': case['case_id'], 'error': str(exc)})

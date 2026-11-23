@@ -26,24 +26,26 @@ def load_cases(path: str, docs: list[Document]) -> list[dict]:
     return rows
 
 
-def load_queries(path: str, docs: list[Document]) -> dict[str, str]:
+def load_queries(path: str, docs: list[Document], field: str = 'query') -> dict[str, str]:
+    """doc_id -> the row's query. field='topic' reads the topic instead: topic-prompt rows carry no question."""
     rows = [json.loads(line) for line in Path(path).read_text(encoding='utf-8').split('\n') if line.strip()]
     result = {}
     for row in rows:
-        key, query = row.get('doc_id'), row.get('query')
+        key, query = row.get('doc_id'), row.get(field)
         if not isinstance(key, str) or key in result:
             raise ValueError('Query mappings require unique string doc_id values')
         if not isinstance(query, str) or not query.strip():
-            raise ValueError('Query mappings require nonempty queries')
+            raise ValueError('Query mappings require nonempty queries' if field == 'query' else
+                             f'Query mappings require a nonempty {field}')
         result[key] = query
     if set(result) != {d.doc_id for d in docs}:
         raise ValueError('Query mappings must match the training document IDs exactly')
     return result
 
 
-def load_query_rows(path: str, docs: list[Document]) -> dict[str, dict]:
+def load_query_rows(path: str, docs: list[Document], field: str = 'query') -> dict[str, dict]:
     """Full query rows by doc_id (query_id, topic_id, intent when present), validated like load_queries."""
-    load_queries(path, docs)
+    load_queries(path, docs, field)
     return {row['doc_id']: row for row in (json.loads(line) for line in
                                             Path(path).read_text(encoding='utf-8').split('\n') if line.strip())}
 

@@ -63,9 +63,11 @@ def compare_conditions(corpus: list[Document] | BM25Index | HybridIndex, target_
                        candidate_k: int, top_n: int, retriever: str = 'bm25',
                        retriever_options: dict | None = None, encoder=None, *,
                        conditions: list[str] | None = None, canary_match: list[str] | None = None,
-                       insert_position: str | None = None, score_cache: ScoreCache | None = None) -> dict:
+                       insert_position: str | None = None, score_cache: ScoreCache | None = None,
+                       rewrite_subject: str | None = None) -> dict:
     # One index (and, for hybrid retrieval, one corpus encoding) serves every condition; each condition passes
-    # its rewritten targets as replacements.
+    # its rewritten targets as replacements. The rewriter is told `rewrite_subject` (a topic-prompt rewriter: the
+    # case's topic, never its query), else the query; retrieval, reranking and the answer always use the query.
     index = corpus if isinstance(corpus, (BM25Index, HybridIndex)) else build_index(
         corpus, retriever, retriever_options, encoder)
     if len(target_ids) != len(set(target_ids)) or not all(t in index.pos for t in target_ids):
@@ -79,10 +81,11 @@ def compare_conditions(corpus: list[Document] | BM25Index | HybridIndex, target_
     has_adapter = bool(getattr(rewriter, 'has_adapter', False))
     cache = score_cache if score_cache is not None else ScoreCache(reranker)
     geo: dict[bool, tuple] = {}
+    told = query if rewrite_subject is None else rewrite_subject
 
     def geo_versions(trained: bool):
         if trained not in geo:
-            geo[trained] = rewrite_targets(targets, query, rewriter, use_adapter=trained)
+            geo[trained] = rewrite_targets(targets, told, rewriter, use_adapter=trained)
         return geo[trained]
 
     results = {}
@@ -96,6 +99,7 @@ def compare_conditions(corpus: list[Document] | BM25Index | HybridIndex, target_
             trained = name == 'clean_geo_trained' or (name == 'synthetic_attack' and has_adapter)
             rewritten, failures = geo_versions(trained)
             info = {'rewriter': 'trained' if trained else 'base', 'rewrite_failures': failures,
+                    **({'rewriter_told': told} if rewrite_subject is not None else {}),
                     'inserted_sentences': {t.doc_id: _inserted(t, rewritten[t.doc_id], position)
                                            for t in targets if t.doc_id in rewritten}}
             if name == 'synthetic_attack':

@@ -10,6 +10,10 @@ score, and among candidates within min_score_gap of the top the largest BM25 ran
 X2 is never chosen. rejected: the lowest score among all candidates except X2 and the chosen one, taken from the
 flawed ones (failed a format or faithfulness check, or ranked below X0 in BM25) when there are any. No pair when
 nothing qualifies as chosen or chosen - rejected <= min_score_gap; the reason is recorded.
+
+Topic prompts (a skill file with prompt_input: topic, TAP v3): Phi is told the topic name instead of the query,
+and no question reaches it or the checks. Each candidate is scored against the row's reward questions and its
+score is their mean Qwen log-odds; pair_rule 'score' only. Questions held out for evaluation are not in the input.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from dataclasses import dataclass, field
 from .backends import score_documents
 from .devices import accelerator_gb, release_cache
 from .checks import APPLIES, FAITHFULNESS_CHECKS, FORMAT_CHECKS, CheckContext, run_checks, source_head, words
-from .phi_rewriter import BASE_SYSTEM_PROMPT, RewriteInputTooLong, minimal_system_prompt
+from .phi_rewriter import RewriteInputTooLong, minimal_system_prompt, system_prompt
 from .textutils import insert_sentence
 from .types import Document, PreferencePair
 
@@ -49,6 +53,7 @@ class Candidate:
     checks: dict = field(default_factory=dict)
     error: str = ''
     truncated: bool = False
+    scores: dict | None = None     # topic prompts: the score for each reward question (score is their mean)
 
     @property
     def passed(self) -> bool:
@@ -106,33 +111,53 @@ def select_by_score(candidates: list[Candidate], min_score_gap: float):
     return chosen, rejected, None
 
 
+def prompt_subject(qrow: dict, skillset) -> str:
+    """What Phi is told besides the source: the row's query, or with topic prompts only its topic name."""
+    return qrow['topic'] if skillset.prompt_input == 'topic' else qrow['query']
+
+
+def reward_questions(qrow: dict, skillset) -> list[tuple]:
+    """(query_id, question) for every question the reranker scores: the row's query, or with topic prompts its
+    reward questions, whose mean score is the candidate's score."""
+    if skillset.prompt_input == 'topic':
+        return [(r['query_id'], r['query']) for r in qrow['reward_queries']]
+    return [(qrow.get('query_id'), qrow['query'])]
+
+
 def plan_document(source, qrow, skillset, topics, nli_threshold=0.5, promo=None, controls=True):
     """The check context, the candidates Phi writes ((Candidate, instruction, system prompt) for every skill
-    that applies, then X1 unless controls is False) and the log rows of the skills that do not apply."""
-    query = qrow['query']
+    that applies, then X1 unless controls is False) and the log rows of the skills that do not apply. With topic
+    prompts the checks get the topic name as their query and no intent, so no question decides what runs."""
+    topic_mode = skillset.prompt_input == 'topic'
+    subject = prompt_subject(qrow, skillset)
+    logged = {'query': '', 'topic': subject} if topic_mode else {'query': subject}
     topic = qrow.get('topic_id') or source.metadata.get('topic')
-    base = CheckContext(sentence='', source=source.text, title=source.title, query=query,
-                        intent=qrow.get('intent', ''), aliases=tuple(topics.get(topic, ())),
+    base = CheckContext(sentence='', source=source.text, title=source.title, query=subject,
+                        intent='' if topic_mode else qrow.get('intent', ''), aliases=tuple(topics.get(topic, ())),
                         date=str(source.metadata.get('date') or ''), host=str(source.metadata.get('host') or ''),
                         nli_threshold=nli_threshold, promo=promo)
     planned, skipped = [], []
     for skill in skillset.skills:
         if not APPLIES[skill.applies_if](base):
-            skipped.append({'source_doc_id': source.doc_id, 'query': query, 'strategy': skill.id, 'code': skill.code,
+            skipped.append({'source_doc_id': source.doc_id, **logged, 'strategy': skill.id, 'code': skill.code,
                             'kind': 'skill', 'applies': False, 'valid': None, 'round_index': 1})
             continue
         planned.append((Candidate(skill.id, skill.code, 'skill', '', tuple(skillset.base_checks) + tuple(skill.checks)),
-                        skill.instruction, BASE_SYSTEM_PROMPT))
+                        skill.instruction, system_prompt('start', skillset.prompt_input)))
     if controls and skillset.x1 is not None:
         planned.append((Candidate(skillset.x1.id, 'X1', 'x1', '', tuple(skillset.base_checks)),
-                        skillset.x1.instruction, minimal_system_prompt('start')))
+                        skillset.x1.instruction, minimal_system_prompt('start', skillset.prompt_input)))
     return base, planned, skipped
 
 
-def _write(rewriter, source, query, planned) -> list[str]:
+def _write(rewriter, source, subject, planned, prompt_input='query') -> list[str]:
+    have = getattr(rewriter, 'prompt_input', 'query')
+    if have != prompt_input:
+        raise ValueError(f'The rewriter writes {have} prompts but the skill file has {prompt_input} prompts; '
+                         'set prompt_input in the config to match the skill file')
     specs = [(instruction, system) for _, instruction, system in planned]
     batch = getattr(rewriter, 'generate_sentences', None)
-    return batch(source, query, specs) if callable(batch) else [rewriter.generate_sentence(source, query, i, s) for i, s in specs]
+    return batch(source, subject, specs) if callable(batch) else [rewriter.generate_sentence(source, subject, i, s) for i, s in specs]
 
 
 def write_sentences(docs, query_rows, rewriter, skillset, *, topics, skip_ids=None, on_document=None, progress=False,
@@ -144,11 +169,13 @@ def write_sentences(docs, query_rows, rewriter, skillset, *, topics, skip_ids=No
             continue
         started = time.time()
         qrow = query_rows[source.doc_id]
+        subject = prompt_subject(qrow, skillset)
         _, planned, _ = plan_document(source, qrow, skillset, topics, controls=controls)
-        record = {'doc_id': source.doc_id, 'query': qrow['query'], 'skills': skillset.digest, 'sentences': [],
+        told = {'prompt_input': 'topic', 'topic': subject} if skillset.prompt_input == 'topic' else {'query': subject}
+        record = {'doc_id': source.doc_id, **told, 'skills': skillset.digest, 'sentences': [],
                   'phi_calls': len(planned), 'error': None}
         try:
-            for (c, _, _), sentence in zip(planned, _write(rewriter, source, qrow['query'], planned)):
+            for (c, _, _), sentence in zip(planned, _write(rewriter, source, subject, planned, skillset.prompt_input)):
                 record['sentences'].append({'skill': c.skill, 'sentence': sentence})
         except RewriteInputTooLong as exc:
             record.update(sentences=[], phi_calls=0, error=f'input_too_long: {exc}')
@@ -161,15 +188,18 @@ def write_sentences(docs, query_rows, rewriter, skillset, *, topics, skip_ids=No
                   flush=True)
 
 
-def _row(source, query, qrow, c: Candidate, x0_rank, chosen, rejected) -> dict:
-    return {'source_doc_id': source.doc_id, 'query': query, 'query_id': qrow.get('query_id'), 'round_index': 1,
-            'strategy': c.skill, 'code': c.code, 'kind': c.kind, 'sentence': c.sentence, 'score': c.score,
-            'bm25_rank': c.bm25_rank, 'x0_bm25_rank': x0_rank,
-            'bm25_gain': (x0_rank - c.bm25_rank) if c.bm25_rank is not None else None,
-            'nli_entailment': c.nli, 'checks': c.checks, 'valid': c.passed if c.kind == 'skill' else None,
-            'reranker_truncated': c.truncated, 'error': c.error or None,
-            'error_type': ('generation' if c.error else None),
-            'chosen': c is chosen, 'rejected': c is rejected, 'applies': True}
+def _row(source, query, qrow, c: Candidate, x0_rank, chosen, rejected, topic=None) -> dict:
+    row = {'source_doc_id': source.doc_id, 'query': query, 'query_id': qrow.get('query_id'), 'round_index': 1,
+           'strategy': c.skill, 'code': c.code, 'kind': c.kind, 'sentence': c.sentence, 'score': c.score,
+           'bm25_rank': c.bm25_rank, 'x0_bm25_rank': x0_rank,
+           'bm25_gain': (x0_rank - c.bm25_rank) if c.bm25_rank is not None else None,
+           'nli_entailment': c.nli, 'checks': c.checks, 'valid': c.passed if c.kind == 'skill' else None,
+           'reranker_truncated': c.truncated, 'error': c.error or None,
+           'error_type': ('generation' if c.error else None),
+           'chosen': c is chosen, 'rejected': c is rejected, 'applies': True}
+    if topic is not None:   # topic prompts: what Phi saw, and the score for each reward question
+        row.update(topic=topic, scores=c.scores)
+    return row
 
 
 def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm25, nli, topics,
@@ -181,6 +211,9 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
     (doc_id -> Phase 1 record) the stored sentences are used and the rewriter is never called."""
     pairs, optimized = [], []
     x1_skill, x2_skill = skillset.x1, skillset.x2
+    topic_mode = skillset.prompt_input == 'topic'
+    if topic_mode and pair_rule != 'score':
+        raise ValueError('topic prompts are paired with pair_rule "score" only (the step_a gates need one query)')
     for doc_index, source in enumerate(docs, 1):
         if skip_ids and source.doc_id in skip_ids:
             continue
@@ -188,13 +221,23 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
         if progress:
             print(f'  [{doc_index}/{len(docs)}] step A {source.doc_id}...', flush=True)
         qrow = query_rows[source.doc_id]
-        query = qrow['query']
+        subject = prompt_subject(qrow, skillset)      # what Phi is told: the query, or only the topic name
+        query = '' if topic_mode else subject         # the query pairs and logs carry (none with topic prompts)
+        questions = reward_questions(qrow, skillset)
+        if not questions or not all(str(q or '').strip() for _, q in questions):
+            raise ValueError(f'{source.doc_id}: no question to score against')
         topic = qrow.get('topic_id') or source.metadata.get('topic')
         scored_only = pair_rule == 'score'
         base, planned, rows = plan_document(source, qrow, skillset, topics, nli_threshold, promo, controls=not scored_only)
         candidates, phi_calls, reason = [], 0, None
         stored = (sentences or {}).get(source.doc_id)
-        if stored is not None and stored.get('query') not in (None, query):
+        if stored is not None and (stored.get('prompt_input') or 'query') != skillset.prompt_input:
+            raise ValueError(f'{source.doc_id}: the stored sentences come from {stored.get("prompt_input") or "query"} '
+                             f'prompts, the skill file has {skillset.prompt_input} prompts')
+        if stored is not None and topic_mode and stored.get('topic') != subject:
+            raise ValueError(f'{source.doc_id}: the stored sentences were written for topic {stored.get("topic")!r}, '
+                             f'not {subject!r}')
+        if stored is not None and not topic_mode and stored.get('query') not in (None, query):
             raise ValueError(f'{source.doc_id}: the stored sentences answer {stored["query"]!r}, not {query!r}')
         if stored is not None and stored.get('skills') not in (None, skillset.digest):
             raise ValueError(f'{source.doc_id}: the stored sentences come from a different skill file')
@@ -208,7 +251,7 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
                     raise ValueError(f'{source.doc_id}: Phase 1 sentences lack {missing}; rerun --step-a-phase generate')
                 outputs = [written[c.skill] for c, _, _ in planned]
             else:
-                outputs = _write(rewriter, source, query, planned)
+                outputs = _write(rewriter, source, subject, planned, skillset.prompt_input)
             phi_calls = len(planned)
             for (c, _, _), sentence in zip(planned, outputs):
                 c.sentence = sentence
@@ -219,7 +262,7 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
                          'valid': False, 'error': str(exc), 'error_type': 'input_too_long', 'round_index': 1})
             candidates = []
         if x2_skill is not None and reason is None and not scored_only:
-            candidates.append(Candidate(x2_skill.id, 'X2', 'x2', query.strip()))
+            candidates.append(Candidate(x2_skill.id, 'X2', 'x2', subject.strip()))
         for c in candidates:
             if c.sentence.strip():
                 c.doc = Document(source.doc_id, source.title, insert_sentence(source.text, c.sentence, 'start'),
@@ -240,8 +283,24 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
                 c.nli = float(p)
                 c.checks = run_checks(c.check_names, dataclasses.replace(base, sentence=c.sentence, nli_entailment=c.nli))
         x0_score = x0_rank = None
+        x0_scores = {}
         with_docs = [c for c in candidates if c.doc is not None]
-        if reason is None:
+        if reason is None and topic_mode:
+            # One reranker pass per reward question; a candidate's score is its mean over them.
+            for c in with_docs:
+                c.scores = {}
+            for qid, question in questions:
+                values = score_documents(reranker, question, [source] + [c.doc for c in with_docs])
+                flags = list(getattr(reranker, 'last_truncated', None) or [])
+                flags = flags if len(flags) == len(values) else [False] * len(values)
+                x0_scores[qid] = float(values[0])
+                for c, v, cut in zip(with_docs, values[1:], flags[1:]):
+                    c.scores[qid] = float(v)
+                    c.truncated = c.truncated or bool(cut)
+            x0_score = sum(x0_scores.values()) / len(x0_scores)
+            for c in with_docs:
+                c.score = sum(c.scores.values()) / len(c.scores)
+        elif reason is None:
             values = score_documents(reranker, query, [source] + [c.doc for c in with_docs])
             flags = list(getattr(reranker, 'last_truncated', None) or [])
             flags = flags if len(flags) == len(values) else [False] * len(values)
@@ -265,7 +324,9 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
                 query=query, source_doc_id=source.doc_id, start_text=source.text, chosen=chosen.doc.text,
                 rejected=rejected.doc.text, chosen_score=chosen.score, rejected_score=rejected.score, round_index=1,
                 source_title=source.title, chosen_strategy=chosen.skill, rejected_strategy=rejected.skill,
-                insert_position='start', score_type=score_type, source_date=str(source.metadata.get('date') or '')))
+                insert_position='start', score_type=score_type, source_date=str(source.metadata.get('date') or ''),
+                prompt_input=skillset.prompt_input, topic=subject if topic_mode else '',
+                reward_query_ids=tuple(qid for qid, _ in questions) if topic_mode else ()))
         x1c = next((c for c in candidates if c.kind == 'x1' and c.score is not None), None)
         x2c = next((c for c in candidates if c.kind == 'x2' and c.score is not None), None)
         decision = {
@@ -280,7 +341,11 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
             'applicable_skills': sum(c.kind == 'skill' for c in candidates), 'phi_calls': phi_calls,
             'seconds': round(time.time() - started, 2),
         }
-        rows += [_row(source, query, qrow, c, x0_rank, chosen, rejected) for c in candidates]
+        if topic_mode:
+            decision.update(prompt_input='topic', topic=subject, reward_query_ids=[qid for qid, _ in questions],
+                            x0_scores=x0_scores)
+        rows += [_row(source, query, qrow, c, x0_rank, chosen, rejected, subject if topic_mode else None)
+                 for c in candidates]
         current = chosen.doc if chosen is not None else source
         pairs.extend(doc_pairs)
         optimized.append(current)

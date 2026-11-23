@@ -104,11 +104,43 @@ class TestQwen(unittest.TestCase):
             with self.assertRaises(ValueError):
                 QwenReranker(**options)
 
+    def test_a_nonfinite_batch_is_recomputed(self):
+        import torch
+        reranker, _, _ = self.build(length=5)
+        real, calls = reranker._forward, []
+
+        def flaky(rows):
+            calls.append(len(rows))
+            values = real(rows)
+            return torch.full_like(values, float('nan')) if len(calls) == 1 else values
+        reranker._forward = flaky
+        scores = reranker.score_many('q', [Document('a', 'T', 'body'), Document('b', 'T', 'body')])
+        self.assertTrue(all(abs(x - 2.0) < 1e-5 for x in scores))
+        self.assertEqual(calls, [2, 2])                      # the batch was simply computed again
+        self.assertEqual(reranker.metadata['nonfinite_retries'], 1)
+        reranker._forward = lambda rows: torch.full((len(rows),), float('nan'))
+        with self.assertRaisesRegex(ValueError, 'nonfinite'):
+            reranker.score_many('q', [Document('a', 'T', 'body')])
+
     def test_only_last_position_logits_are_requested(self):
         reranker, _, model = self.build(length=5)
         self.assertEqual(reranker.score('q', Document('a', 'T', 'body')), 2.0)
         self.assertEqual(model.kept, 1)
         self.assertEqual(reranker.metadata['dtype'], 'float32')
+
+    def test_auto_device_never_scores_on_mps(self):
+        # Apple MPS gave wrong scores in TAP v3 (SDPA and eager attention alike); the CPU did not.
+        with patch('geo_pipeline.qwen_reranker.resolve_device', return_value='mps'):
+            with self.assertWarnsRegex(UserWarning, 'scores on the CPU instead'):
+                reranker, _, _ = self.build(length=5, device='auto')
+            self.assertEqual(reranker.device, 'cpu')
+            self.assertEqual(reranker.metadata['requested_device'], 'auto')
+            with self.assertWarnsRegex(UserWarning, 'may be wrong'):
+                reranker, _, _ = self.build(length=5, device='mps')
+            self.assertEqual(reranker.device, 'mps')
+        with patch('geo_pipeline.qwen_reranker.resolve_device', return_value='cuda'):
+            reranker, _, _ = self.build(length=5, device='auto')
+        self.assertEqual(reranker.device, 'cuda')
 
     def test_last_position_logits_match_full_logits(self):
         import torch

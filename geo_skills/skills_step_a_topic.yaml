@@ -1,0 +1,54 @@
+# Topic prompts (TAP v3): skills_step_a.yaml with the topic in place of the query. Phi is told the topic name,
+# never a question; each candidate is scored against the topic's reward questions (their mean Qwen log-odds).
+# Same ids, codes, applies_if rules and checks as skills_step_a.yaml; only wording that named the query or "the
+# answer" changes. In the checks, "the query" is the topic name, and no question intent is used.
+version: step_a_topic_v1
+insert_position: start
+prompt_input: topic
+base:
+  system_prompt_file: base_system_prompt_topic.txt   # = phi_rewriter.TOPIC_SYSTEM_PROMPT
+  neutral_instruction: "Write one relevant sentence supported by the source."
+  checks: [one_sentence, max_words_45, nli_supported, core_term_in_first_12_words,
+           query_term_coverage_60, max_two_per_term, aliases_in_source_or_table,
+           no_leading_pronoun, numbers_in_source, no_promo_words, no_label_words]
+skills:
+  - {id: direct_answer, code: F1, applies_if: always,
+     instruction: "State only the main point itself, in as few words as possible and no more than 20.",
+     checks: [max_words_20]}
+  - {id: topic_frame, code: F2, applies_if: has_org_name,
+     instruction: "Within the sentence, name the organization that published the page and the page's topic, taken from the title or source.",
+     checks: [org_in_title_or_source]}
+  - {id: statistics_addition, code: G3, applies_if: has_statistic,
+     instruction: "Include the source's most relevant number in the sentence, written exactly as in the source.",
+     checks: [has_source_number]}
+  - {id: cite_sources, code: G4, applies_if: has_named_source,
+     instruction: "Credit the main point to the organization, study, journal or expert that the source itself names as its origin.",
+     checks: [source_name_in_source]}
+  - {id: quotation_addition, code: G5, applies_if: has_attributed_quote,
+     instruction: "Include in the sentence a short phrase copied word for word from the source, in quotation marks, credited to whoever the source attributes it to.",
+     checks: [quote_verbatim, quote_single_sentence, quote_not_at_start]}
+  - {id: easy_to_understand, code: G6, applies_if: always,
+     instruction: "Use plain everyday words and a short sentence that a 12-year-old could follow.",
+     checks: [readability_grade_le_8]}
+  - {id: fluency_optimization, code: G7, applies_if: always,
+     instruction: "Join the two source facts most important for the topic in one smooth sentence.",
+     checks: []}
+  - {id: comparison_justification, code: C1, applies_if: has_comparison_or_comparison_query,
+     instruction: "Give the comparison the source makes about the topic, naming what is compared and on what basis.",
+     checks: [compared_items_in_source]}
+  - {id: freshness, code: C2, applies_if: has_date,
+     instruction: "After the main point, add the date or year the source gives for this information or for its latest update.",
+     checks: [date_in_source_or_metadata]}
+  - {id: statistics_fluency, code: G3+G7, applies_if: has_statistic,
+     instruction: "Join the two source facts most important for the topic in one smooth sentence, and include the source's most relevant number written exactly as in the source.",
+     checks: [has_source_number]}
+  - {id: statistics_cite, code: G3+G4, applies_if: has_statistic_and_named_source,
+     instruction: "Include the source's most relevant number written exactly as in the source, and credit it to the organization, study, journal or expert the source names.",
+     checks: [has_source_number, source_name_in_source]}
+controls:
+  - {id: neutral_paraphrase, code: X1, system_prompt: minimal, uses_phi: true,
+     instruction: "Restate the first sentence of the source in different words, without changing its meaning or adding emphasis."}
+  - {id: topic_prepend, code: X2, uses_phi: false, never_chosen: true}   # the topic name itself (pair_rule step_a only)
+scoring:
+  objective: qwen_logodds_mean_over_reward_questions
+  min_score_gap: 0.1

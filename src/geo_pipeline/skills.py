@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .checks import APPLIES, CHECKS
-from .phi_rewriter import BASE_SYSTEM_PROMPT, NEUTRAL_INSTRUCTION
+from .phi_rewriter import BASE_SYSTEM_PROMPT, NEUTRAL_INSTRUCTION, PROMPT_INPUTS, TOPIC_SYSTEM_PROMPT
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class SkillSet:
     controls: tuple[Skill, ...]
     scoring: dict
     digest: str                    # content hash of the skill file and the files it points to
+    prompt_input: str = 'query'    # what Phi is told besides the source: the query, or only the topic
 
     @property
     def x1(self) -> Skill | None:
@@ -51,10 +52,16 @@ def load_skills(path: str | Path, promo_words: str | Path | None = None) -> Skil
     data = yaml.safe_load(raw)
     digest = hashlib.sha1(raw.encode('utf-8'))
     base = data.get('base', {})
-    prompt_file = path.parent / base.get('system_prompt_file', 'base_system_prompt.txt')
+    prompt_input = str(data.get('prompt_input', 'query'))
+    if prompt_input not in PROMPT_INPUTS:
+        raise ValueError(f'prompt_input in {path} must be one of {PROMPT_INPUTS}')
+    topic = prompt_input == 'topic'
+    prompt_file = path.parent / base.get('system_prompt_file',
+                                         'base_system_prompt_topic.txt' if topic else 'base_system_prompt.txt')
     prompt = prompt_file.read_text(encoding='utf-8').strip()
-    if prompt != BASE_SYSTEM_PROMPT.strip():
-        raise ValueError(f'{prompt_file} differs from phi_rewriter.BASE_SYSTEM_PROMPT; keep the two identical '
+    expected, constant = (TOPIC_SYSTEM_PROMPT, 'TOPIC_SYSTEM_PROMPT') if topic else (BASE_SYSTEM_PROMPT, 'BASE_SYSTEM_PROMPT')
+    if prompt != expected.strip():
+        raise ValueError(f'{prompt_file} differs from phi_rewriter.{constant}; keep the two identical '
                          '(the DPO prompt and Track 2 use the constant)')
     digest.update(prompt.encode('utf-8'))
     promo = Path(promo_words) if promo_words else path.parent / 'promo_words.txt'
@@ -92,4 +99,4 @@ def load_skills(path: str | Path, promo_words: str | Path | None = None) -> Skil
         raise ValueError('Step A needs the X1 (neutral paraphrase) and X2 (query prepend) controls')
     return SkillSet(version=str(data.get('version', '')), insert_position='start', base_checks=base_checks,
                     skills=skills, controls=tuple(controls), scoring=dict(data.get('scoring', {})),
-                    digest=digest.hexdigest())
+                    digest=digest.hexdigest(), prompt_input=prompt_input)

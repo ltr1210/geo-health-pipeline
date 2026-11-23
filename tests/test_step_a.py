@@ -271,6 +271,16 @@ class TestAssignQuestions(unittest.TestCase):
                          '--slack', '0.5'])
             rows = [json.loads(l) for l in (root / 'queries.jsonl').read_text().splitlines()]
             self.assertTrue((root / 'queries_bm25.jsonl').exists())
+            saved = [json.loads(l) for l in (root / 'question_scores.jsonl').read_text().splitlines()]
+            self.assertEqual([r['topic'] for r in saved], ['T023'])
+            # a rerun reuses the saved scores instead of calling the reranker again
+            (root / 'queries_bm25.jsonl').unlink()
+            with patch('geo_pipeline.backends.score_documents', side_effect=AssertionError('rescored')), \
+                 patch.object(aq, 'score_documents', side_effect=AssertionError('rescored')), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                aq.main(['--config', str(root / 'cfg.json'), '--tap', str(root), '--questions', str(root / 'q.jsonl'),
+                         '--slack', '0.5'])
+            self.assertEqual([json.loads(l) for l in (root / 'queries.jsonl').read_text().splitlines()], rows)
             self.assertEqual([r['doc_id'] for r in rows], ['d0', 'd1', 'd2'])
             self.assertTrue(all(r['qwen_best'] - r['qwen'] <= 0.5 for r in rows))
             from geo_pipeline.inputs import load_queries
@@ -327,3 +337,72 @@ class TestScoreOnly(unittest.TestCase):
             self.assertTrue(all(p['chosen_score'] > p['rejected_score'] for p in pairs))
             decisions = read_jsonl(root / 'out/track1_progress.jsonl')
             self.assertTrue(all(d['pair_rule'] == 'score' and d['x2_score'] is None for d in decisions))
+
+    def test_stop_after_exits_and_the_same_command_continues(self):
+        from geo_pipeline import cli
+        from geo_pipeline.backends import MockRewriter, MockReranker
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            docs = [{'doc_id': f'd{i}', 'title': 'Type 2 diabetes', 'text': SOURCE + f' Note {i}.',
+                     'metadata': {'split': 'train', 'topic': 'T023'}} for i in range(5)]
+            (root / 'train.jsonl').write_text(''.join(json.dumps(d) + '\n' for d in docs))
+            (root / 'queries.jsonl').write_text(''.join(json.dumps({'doc_id': d['doc_id'], 'query': QUERY,
+                                                                    'topic_id': 'T023'}) + '\n' for d in docs))
+            (root / 'config.json').write_text(Path('configs/tap_score.json').read_text())
+            argv = ['track1', '--config', str(root / 'config.json'), '--train-data', str(root / 'train.jsonl'),
+                    '--queries', str(root / 'queries.jsonl'), '--out', str(root / 'out'), '--batch-size', '3']
+
+            class Tracked(MockRewriter):
+                def __init__(self):
+                    super().__init__('start')
+                    self.docs, self.releases = [], 0
+
+                def generate_sentences(self, doc, query, specs):
+                    self.docs.append(doc.doc_id)
+                    return [f'Walking lowers blood sugar {"well " * i}in type 2 diabetes.' for i in range(len(specs))]
+
+                def ensure_loaded(self):
+                    pass
+
+                def release_model(self):
+                    self.releases += 1
+
+            class Longer(MockReranker):
+                metadata = {'score_type': 'logodds'}
+                def score(self, query, doc):
+                    return float(len(doc.text.split('\n')[0]))
+
+            def run(rewriter, *extra):
+                printed = io.StringIO()
+                with patch.object(cli, 'build_backends', return_value=(rewriter, Longer(), MockAnswerGenerator())), \
+                     contextlib.redirect_stdout(printed):
+                    try:
+                        cli.main(argv + list(extra))
+                    except SystemExit as stop:
+                        return stop.code, printed.getvalue()
+                return 0, printed.getvalue()
+
+            first = Tracked()
+            code, printed = run(first, '--stop-after', '2')
+            self.assertEqual(code, cli.STOPPED_FOR_RESTART)
+            self.assertEqual(first.docs, ['d0', 'd1'])   # the budget ran out inside batch 1
+            self.assertIn('Phi wrote 2 documents in this process', printed)
+            self.assertFalse((root / 'out/batch_01/track1_progress.jsonl').exists())
+            second = Tracked()
+            code, printed = run(second, '--stop-after', '2')
+            self.assertEqual(code, cli.STOPPED_FOR_RESTART)
+            self.assertEqual(second.docs, ['d2'])   # batch 1 finished and was scored; batch 2 waits for a new process
+            self.assertEqual(second.releases, 1)
+            self.assertIn('Phi was released to score the last batch', printed)
+            self.assertEqual(len(read_jsonl(root / 'out/batch_01/track1_progress.jsonl')), 3)
+            self.assertFalse((root / 'out/batch_02/track1_sentences.jsonl').exists())
+            third = Tracked()
+            code, printed = run(third, '--stop-after', '2')
+            self.assertEqual(code, 0)
+            self.assertEqual(third.docs, ['d3', 'd4'])
+            self.assertEqual(third.releases, 1)   # Phi stays loaded through the finished batch 1
+            self.assertIn('Track 1 batches complete: 5 preference pairs', printed)
+            self.assertEqual(sum(len(read_jsonl(root / f'out/batch_0{i}/preferences.jsonl')) for i in (1, 2)), 5)
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, _ = run(Tracked(), '--stop-after', '0')
+            self.assertEqual(code, 2)

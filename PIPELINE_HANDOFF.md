@@ -65,6 +65,48 @@ been validated on this CPU instance. The combined runner retains its inference
 models while creating a training model, so memory requirements exceed the sum
 of inference weights. Use adequate GPU/host memory and start with a tiny pilot.
 
+The Track 1 preference job on the shared corpus (`configs/tap_score.json`) runs unattended. Its inputs are
+question-first (`data/tap/v2`, from `scripts/select_by_retrieval.py`): one passage per question from the
+question's hybrid top 200, so every passage is retrievable for its question. Start or resume it with the command
+below and check it with `python -I scripts/tap_status.py outputs/tap-v2`:
+
+```bash
+bash scripts/run_tap.sh
+```
+
+Each batch of 100 writes `outputs/tap-v2/batch_NN/preferences.jsonl` as soon as it is scored (README, "Long runs").
+`python -I scripts/retrieval_effect.py --data data/tap/v2 --run outputs/tap-v2` adds every pair's first-stage
+ranks before and after the rewrite. The doc-first v1 run stopped after 6 of 10 batches; its pairs are in
+`data/dpo/v1/`.
+
+Since 2026-11-22 the job is TAP v3 (`configs/tap_topic.json`, `data/tap/v3`, `outputs/tap-v3`). Phi is told only
+the topic, never a question, and each candidate's score is its mean Qwen log-odds over 5 reward questions of that
+topic. The other 5 questions per topic are held out for `scripts/topic_effect.py`. v2 stopped after 8 of 10 batches
+(799 pairs in `outputs/tap-v2`).
+
+The full v3 run is 1,000 passages in 10 batches of 100. The command below starts it, and after any stop the same
+command continues it. On the development Mac (Apple M-series, 36 GB) Phi runs on MPS and Qwen on the CPU (below), so
+the run needs about 27 hours; with Qwen on MPS a batch had taken about 130 minutes. The models must be in the Hugging Face cache first, because `run_tap.sh` runs offline:
+`microsoft/Phi-3.5-mini-instruct` and `Qwen/Qwen3-Reranker-0.6B` (README, "Frozen Qwen3 reranker" and "Phi-3.5
+Track 1 integration").
+
+```bash
+CONFIG=configs/tap_topic.json DATA=data/tap/v3 OUT=outputs/tap-v3 bash scripts/run_tap.sh
+```
+
+Afterwards, this measures every pair on the 5 reward and the 5 held-out questions of its topic (CPU; it needs
+`sentence-transformers/all-MiniLM-L6-v2` and `work/corpus_all.jsonl` for the first-stage ranks):
+
+```bash
+python -I scripts/topic_effect.py --data data/tap/v3 --run outputs/tap-v3 --device cpu
+```
+
+Since 2026-11-23 the Qwen reranker never scores on Apple MPS: device `auto` uses CUDA, and otherwise the CPU. On
+MPS about 7% of v3's scores were wrong, with SDPA and with eager attention alike (CHANGELOG, TAP v3). The first
+v3 run on the development Mac (paused 11:12 on 2026-11-22: 300 pairs in batches 1–3, and 48 passages of batch 4)
+was scored before the fix. Its output folder is not in Git, so a run in a new checkout starts from the
+beginning.
+
 ## Outputs consumed by the metrics teammate
 
 | Artifact | Contents |

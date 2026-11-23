@@ -1,7 +1,7 @@
 {
  "corpus": "v1",
  "per_topic": 10,
- "query_rule": "balanced",
+ "query_rule": "reranker, within slack of the best, least-used intent first",
  "seed": "tap-v1",
  "documents": 1000,
  "topics": {
@@ -107,5 +107,22 @@
   "T100": 10
  },
  "topics_below_per_topic": {},
- "rule": "train split, topic from title or URL; hosts in rotation, title matches first; one question per passage ranked by BM25 within the topic"
+ "rule": "train split, topic from title or URL; hosts in rotation, title matches first; one question per passage ranked by BM25 within the topic",
+ "slack": 2.0,
+ "reranker": "Qwen/Qwen3-Reranker-0.6B",
+ "intents": {
+  "recognition": 105,
+  "comparison": 108,
+  "practical_use": 67,
+  "management_options": 143,
+  "personal_context": 107,
+  "evidence": 88,
+  "uncertainty": 112,
+  "professional_help": 53,
+  "explanation": 140,
+  "safety": 77
+ },
+ "median_best_score": 3.49285,
+ "median_gap_to_best": 0.0,
+ "seconds": 4602.0
 }

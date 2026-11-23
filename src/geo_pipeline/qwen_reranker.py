@@ -6,6 +6,9 @@ PREFIX = '<|im_start|>system\nJudge whether the Document meets the requirements 
 SUFFIX = '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
 DEFAULT_INSTRUCTION = 'Given a web search query, retrieve relevant passages that answer the query'
 SCORE_TYPES = ('logit', 'logodds', 'probability')  # logit and logodds: the same yes-minus-no log-odds
+MPS_WRONG = ('Qwen3-Reranker on Apple MPS (torch 2.7.1, macOS 14.2) gave scores off by up to 19 log-odds for a few '
+             'percent of inputs, with SDPA and with eager attention, differently from run to run; the CPU gave '
+             'consistent scores (CHANGELOG, TAP v3).')
 
 
 def last_position_logits(model) -> dict:
@@ -34,6 +37,9 @@ class QwenReranker:
     seen; the running total is in metadata['truncated_inputs'].
 
     dtype None keeps the checkpoint loader's default (float32); 'auto' follows devices.resolve_dtype.
+
+    device 'auto' never picks Apple MPS: it scores on CUDA, else on the CPU (MPS_WRONG). An explicit 'mps' still
+    runs there, with a warning.
     """
 
     def __init__(self, model_name='Qwen/Qwen3-Reranker-0.6B', device='auto',
@@ -48,7 +54,7 @@ class QwenReranker:
             raise ValueError(f'score_type must be one of {SCORE_TYPES}')
         if dtype not in (None, 'auto', 'float32', 'float16', 'bfloat16'):
             raise ValueError('dtype must be auto, float32, float16, bfloat16 or null')
-        check_device_name(device)
+        requested = check_device_name(device)
         try:
             import torch
             from transformers import AutoTokenizer
@@ -56,6 +62,13 @@ class QwenReranker:
             raise ImportError('Qwen requires optional dependencies: pip install -e ".[models]"') from exc
         self.torch = torch
         self.device = resolve_device(device)
+        if str(self.device).startswith('mps'):
+            import warnings
+            if requested == 'auto':
+                warnings.warn(MPS_WRONG + ' Device "auto" scores on the CPU instead.', stacklevel=2)
+                self.device = 'cpu'
+            else:
+                warnings.warn(MPS_WRONG + ' Device "mps" was requested, so its scores may be wrong.', stacklevel=2)
         self.dtype = None if dtype is None else resolve_dtype(self.device, dtype)
         self.batch_size, self.max_length = batch_size, max_length
         self.instruction, self.score_type = instruction, score_type
@@ -79,12 +92,19 @@ class QwenReranker:
                              resolved_revision=getattr(self.model.config, '_commit_hash', None),
                              device=str(self.model.device),
                              dtype=str(loaded_dtype).replace('torch.', '') if loaded_dtype is not None else self.dtype,
-                             requested_dtype=dtype, max_length=max_length,
+                             requested_device=requested, requested_dtype=dtype, max_length=max_length,
                              batch_size=batch_size, instruction=instruction, score_type=score_type,
                              truncated_inputs=0)
 
     def score(self, query: str, doc: Document) -> float:
         return self.score_many(query, [doc])[0]
+
+    def _forward(self, rows):
+        inputs = self.tokenizer.pad(rows, padding=True, return_tensors='pt').to(self.model.device)
+        with self.torch.inference_mode():
+            logits = self.model(**inputs, **self._last_only).logits[:, -1, :]
+            pair = logits[:, [self.no_id, self.yes_id]].float()
+            return pair[:, 1] - pair[:, 0] if self.score_type != 'probability' else pair.softmax(dim=-1)[:, 1]
 
     def score_many(self, query: str, docs: list[Document]) -> list[float]:
         scores, truncated = [], []
@@ -98,13 +118,18 @@ class QwenReranker:
             for ids in encoded['input_ids']:
                 truncated.append(len(ids) > budget)
                 rows.append({'input_ids': self.prefix + ids[:budget] + self.suffix})
-            inputs = self.tokenizer.pad(rows, padding=True, return_tensors='pt').to(self.model.device)
-            with self.torch.inference_mode():
-                logits = self.model(**inputs, **self._last_only).logits[:, -1, :]
-                pair = logits[:, [self.no_id, self.yes_id]].float()
-                values = pair[:, 1] - pair[:, 0] if self.score_type != 'probability' else pair.softmax(dim=-1)[:, 1]
+            values = self._forward(rows)
             if not self.torch.isfinite(values).all():
-                raise ValueError('Qwen produced nonfinite relevance scores')
+                # Seen once on Apple MPS (one batch of a 1,000-question run; the same inputs scored fine when
+                # rerun): recompute the batch, then each row alone, and fail only if a row stays nonfinite.
+                self.metadata['nonfinite_retries'] = self.metadata.get('nonfinite_retries', 0) + 1
+                from .devices import release_cache
+                release_cache()
+                values = self._forward(rows)
+                if not self.torch.isfinite(values).all():
+                    values = self.torch.cat([self._forward([row]) for row in rows])
+                if not self.torch.isfinite(values).all():
+                    raise ValueError('Qwen produced nonfinite relevance scores')
             scores.extend(values.cpu().tolist())
         self.last_truncated = truncated
         self.metadata['truncated_inputs'] += sum(truncated)

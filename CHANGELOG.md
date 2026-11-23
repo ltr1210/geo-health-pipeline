@@ -298,6 +298,285 @@ At the team's request (2026-11-21), `pair_rule: "score"` (`configs/tap_score.jso
 score: the highest-scoring valid sentence against the lowest-scoring one. It uses no NLI, BM25 or other checks
 and generates no X1/X2.
 
+### TAP v1 run (2026-11-21)
+
+`bash scripts/run_tap.sh` runs the 1,000-passage job unattended (`data/tap/v1`, `configs/tap_score.json`,
+`outputs/tap-v1`, 10 batches of 100), and the same command resumes it. `scripts/tap_status.py` shows progress and
+the time left. The README says what the script does.
+
+- **Questions.** `assign_questions.py` gave 841 of the 1,000 passages a different question from the BM25 pick.
+  - The median Qwen score of a passage's best question is 3.49 log-odds, and the median passage gets its best
+    question (gap 0.00).
+  - Intents range from 53 passages (professional_help) to 143 (management_options).
+  - The assignment took 77 minutes on MPS.
+  - `queries_bm25.jsonl` keeps the BM25 version. `question_scores.jsonl` keeps every passage × question score,
+    so an interrupted or repeated assignment reuses them.
+- **Nonfinite scores.** The first assignment stopped at topic T049 after 35 minutes with "Qwen produced nonfinite
+  relevance scores". The same inputs scored normally when rerun.
+  - The reranker now recomputes such a batch, then each row alone, and raises only if a row stays nonfinite.
+  - `metadata.nonfinite_retries` counts the retries.
+- **Validation set.** `get_corpus.py tap --exclude` keeps out the passages of other TAP sets.
+  - `data/tap/val` has one passage per topic for early stopping: 95 passages, because five topics had none left.
+    None come from `v1`, which contains both pilots.
+  - Its questions are still the BM25 picks.
+- **Speed.** The first three documents took 33–68 s each (7–10 sentences). At 50–55 s per document, the
+  1,000 documents need 14–15 hours.
+- **Memory grows per document on MPS.** Batch 1 gave 100 pairs from 100 documents, but took 113 minutes instead
+  of about 85.
+  - Phi slowed steadily, from 5.4 s per sentence over the first 20 documents to 8.7 s over the last 20.
+  - Early in batch 2, the process's footprint was 36 GB on the 36 GB Mac: 19 GB on the GPU and 17 GB of small CPU
+    allocations (`footprint`: MALLOC_TINY 9.4 GB, MALLOC_SMALL 8.0 GB), most of it compressed or swapped. The
+    Mac had 15.8 of 16.4 GB of swap in use.
+  - GPU memory stayed flat (3.9 GB during scoring), so the growth is on the CPU side. Its source is not
+    identified yet. The PyTorch MPS backend's per-shape graph cache is one candidate.
+  - `--stop-after N` makes the CLI exit with code 3 once Phi has written N documents in the process. The same
+    command continues. `run_tap.sh` passes 25 and restarts at once.
+  - A finished batch no longer releases Phi only to load it again for the next batch.
+  - The run was stopped and restarted this way at 05:47 with 3 documents of batch 2 written. Four more
+    processes wrote the rest of batch 2 (25 + 25 + 25 + 22 documents), and the last one scored it: 100 pairs
+    from 100 documents, none written twice. Phi took 6.4 s per sentence, against 7.1 s in batch 1.
+  - With `--stop-after`, a process that released Phi to score a batch now exits instead of loading Phi again
+    for the next batch. That reload went on top of the process's grown memory (31 GB footprint: 21 GB GPU,
+    10 GB CPU), and the next documents took 82–85 s instead of about 50. The run first exited this way at
+    08:55, after scoring batch 3, and batch 4 started in a fresh process.
+- **Idle sleep between processes.** Each process ran under its own `caffeinate -i`, so the block on idle sleep
+  lapsed for a moment at every restart.
+  - With nobody using the Mac, it idle-slept seconds after the restarts at 11:28 and 12:17.
+  - It then stayed asleep, apart from short dark wakes (one ended in a thermal emergency), until someone used it.
+  - That cost about 30 minutes: the process started at 11:28 took 49 minutes instead of about 27.
+  - `run_tap.sh` now holds one `caffeinate -i -w` for its whole run. The live run got the same from a separate
+    `caffeinate -i -w` on the runner's process.
+
+### TAP v2: question-first inputs (2026-11-21)
+
+The v1 inputs were doc-first. `get_corpus.py tap` gave each passage a question by BM25, and `assign_questions.py`
+let Qwen choose among the topic's questions. Neither step checks whether the first stage retrieves the passage
+for that question.
+
+- **v1 retrieval, measured.** BM25 ranks over all 111,787 passages for all 599 v1 pairs (batches 1–6):
+
+  | | median rank | top 5 | top 50 | top 100 |
+  |---|---|---|---|---|
+  | original | 324 | 21 | 123 | 174 |
+  | with the chosen sentence | 11 | 242 | 412 | 477 |
+  | with the rejected sentence | 171 | 71 | 178 | 242 |
+
+  - With the BM25-picked questions, 180 originals were in the top 100; with Qwen's, 174. The reranker's choice
+    hardly changed how easy the passages are to retrieve.
+  - The chosen sentence moved 576 passages up, left 9 unchanged and moved 14 down. It brought 303 into the top
+    100 and took none out. The rejected one moved 346 up and 211 down (70 in, 2 out).
+  - 425 of the 599 originals are outside the BM25 top 100. Most v1 pairs therefore teach a reranker gain for a
+    passage that the first stage does not pass to the reranker.
+  - Correction: the first version of this table (499 pairs, batches 1–5) inserted each pair's text into the
+    passage a second time, so the passage appeared twice. On those pairs it gave a chosen median of 24 (correct:
+    10) and said the rejected sentence moved 467 passages up and 21 down (correct: 297 and 166).
+- **Selection.** At the team's request, `scripts/select_by_retrieval.py` starts from the 1,000 questions.
+  - The first stage runs as Track 2 runs it, over all 111,787 passages.
+  - A question's pool is the train-split passages in its top 200. Lower-ranked passages may not match the
+    question at all.
+  - A passage passes retrieval when it is among the 100 candidates the reranker receives. Pool passages ranked
+    101–200 do not pass yet, and the run shows whether rewriting brings them in.
+  - One passage per question is drawn uniformly, each passage once. `data/tap/val` passages are left out, and no
+    reranker takes part.
+  - Outputs: `data/tap/v2` (`train.jsonl`, `queries.jsonl` with the ranks, `candidates.jsonl` with every pool,
+    `selection.json`).
+- **v2 inputs.** 1,000 passages, one per question: 100 topics × 10 intents, each passage used once.
+  - The pools have a median of 30 train passages per question (minimum 9): 29,849 question–passage pairs over
+    8,160 passages.
+  - 527 passages pass retrieval before any rewrite (median candidate rank 51, 28 in the top 5). The other 473 are
+    at ranks 101–200.
+  - 594 passages carry their question's topic label. The other 406 are pages of other topics that the first stage
+    retrieves for the question. 139 passages are also in v1.
+  - Encoding the corpus took 16 minutes on the CPU (8 threads, while v1 had the GPU); the selection took 17.
+- **First stage.** `configs/mac_mps.json`: BM25 and `sentence-transformers/all-MiniLM-L6-v2` (revision 1110a243,
+  90 MB, downloaded for this), fused by reciprocal rank (k 60), 100 candidates.
+  - Each branch returns max(k, 50) results, so a passage that both branches find outranks one found by only one
+    of them. A BM25 rank of 50 therefore does not guarantee a place among the 100 candidates. In the smoke test,
+    a passage at BM25 rank 93 without a dense match had fused rank 170.
+  - `question_first.CachedEncoder` keeps the corpus embeddings in `work/embeddings/`. They are keyed by the
+    text's SHA-1 and checked against the model, revision and settings.
+- **Measurement.** `scripts/retrieval_effect.py` records, for every pair, the first-stage ranks of the original,
+  chosen and rejected versions (among the 100 candidates, within the top 200, exact BM25). Retrieval is
+  measured, not used to choose pairs.
+  - A pair's `chosen` and `rejected` are whole passages with the sentence already inserted. The first version
+    inserted them into the passage again (the same mistake as the first v1 table). It now checks that each is
+    the indexed passage plus one sentence and measures it as it is. The test uses the real pair format and
+    fails on the old behaviour.
+  - The ranks among the 100 candidates and within the top 200 come from two searches, and each branch's depth
+    follows k. The two can disagree: a passage can enter the 100 candidates while its top-200 rank gets worse.
+- **v2 batch 1 (100 pairs, 15:25).** Passes retrieval (among the 100 candidates): original 53, with the chosen
+  sentence 92 (40 entered, 1 left), with the rejected 58 (13 entered, 8 left).
+  - Median rank within the top 200: 93 for the original, 11 with the chosen sentence, 63 with the rejected.
+    In the first-stage top 10: 3, 48 and 10.
+  - The chosen version ranks above the rejected one in 85 pairs and below it in 5. The chosen sentence made 5
+    passages rank lower; in several of them it states a fact from the page that does not answer the question.
+- **Runner.** `run_tap.sh` skips `assign_questions.py` for question-first inputs (`"question_first": true` in
+  `selection.json`), and its defaults are now `data/tap/v2` and `outputs/tap-v2`.
+- **v1 kept.** The v1 run stopped after 6 of its 10 batches. Its restart loop was stopped at 13:28, while its
+  last process finished and scored batch 6.
+  - 600 documents gave 599 pairs, combined in `data/dpo/v1/preferences.jsonl`. `manifest.json` gives the
+    source, the rule, the models and the sha256.
+  - `outputs/tap-v1` is unchanged, and `DATA=data/tap/v1 OUT=outputs/tap-v1 bash scripts/run_tap.sh` would resume
+    it.
+  - TAP v2 started at 14:00 on the v2 inputs.
+- **Question choice and evaluation.** `assign_questions.py` chooses with the reranker under test. That is
+  acceptable for training pairs, whose reward is the same reranker, but not for evaluation data. The earlier
+  plan to run it on `data/tap/val` is withdrawn.
+
+### TAP v3: topic prompts (2026-11-22)
+
+In v1 and v2, Phi sees the exact question, and the base prompt tells it to answer that question in its key terms.
+The question itself, prepended without Phi (the spec's X2, which the score rule does not run), did better than
+Phi's best sentence. On v2 batches 1–4 (399 pairs), measured with `scripts/echo_baseline.py`:
+
+| | passes retrieval | first-stage top 10 | median rank (top 200) | median Qwen log-odds |
+|---|---|---|---|---|
+| original | 212 | 23 | 89 | 0.68 |
+| question prepended | 399 | 308 | 3 | 6.93 |
+| chosen | 375 | 205 | 10 | 6.46 |
+| rejected | 259 | 64 | 56 | 1.92 |
+
+The prepended question scored above the chosen sentence in 254 of 399 pairs. DPO on these pairs would mostly learn
+to restate the question, and a test on the same questions would reward that. A site owner also knows the page's
+topic, not the questions users will ask. In v3, Phi is told only the topic.
+
+- **Inputs.** `scripts/topic_inputs.py` writes `data/tap/v3` from `data/tap/v2`.
+  - The passages are the same 1,000; `train.jsonl` is copied byte for byte.
+  - Each passage keeps the topic of the question it was drawn for. For 406 of them, this is not the topic the
+    page was crawled for.
+  - Phi is told the topic name only. The MedlinePlus aliases are left out, because some of them belong to other
+    topics (for example "Narcolepsy" under circadian rhythm disorders).
+  - Each topic's 10 questions are split, seeded per topic, into 5 reward questions and 5 held out. Each split
+    has 500 questions.
+  - `queries.jsonl` lists only the reward questions. The held-out questions are in `question_split.jsonl` and
+    are used only to measure transfer after the run.
+  - 500 passages were drawn for a question that is now held out. The run never reads that question; `drawn_for`
+    keeps only its id, for analysis.
+- **Prompts** (`prompt_input: "topic"` in `configs/tap_topic.json`, `geo_skills/skills_step_a_topic.yaml`).
+  - The base prompt names the topic where it named the query (`TOPIC_SYSTEM_PROMPT`,
+    `base_system_prompt_topic.txt`). The payload is `{strategy, topic, title, date, source}`, with no query.
+  - The 11 skills keep their ids, codes, `applies_if` rules and checks. Instructions that named the query or
+    "the answer" are reworded.
+  - The checks get the topic name as their query, and no question intent. C1 therefore runs only when the
+    source makes a comparison.
+- **Reward.** Each candidate is scored against the passage's 5 reward questions, and its score is the mean Qwen
+  log-odds. Pair rule "score" chooses on that mean, with the same 0.1 minimum gap. The per-question scores are
+  logged. Topic prompts run with pair rule "score" only.
+- **Pairs and DPO.**
+  - Topic pairs have `prompt_input: "topic"`, the topic, `reward_query_ids` and an empty `query`. The pairs file
+    holds no question text.
+  - `training.py` builds the DPO prompt from the topic and refuses a file that mixes query and topic pairs.
+  - The adapter manifest records `prompt_input`. Loading the adapter into a rewriter with the other kind of
+    prompt is refused.
+- **Track 2.** A topic-prompt rewriter is told the case's topic, so every case needs a `topic`. Retrieval,
+  reranking and the answer still use the query.
+- **Compatibility.**
+  - Query prompts, query pairs and their fingerprints are unchanged.
+  - `prompt_input` enters the resume fingerprint only when it is "topic", so `outputs/tap-v1` and
+    `outputs/tap-v2` still resume. This was checked against v2's stored states.
+  - Query pairs written from now on have three more fields, with their default values.
+- **Measurement.** `scripts/topic_effect.py` measures every v3 pair on all 10 questions of its topic, all scores
+  on one device.
+  - For each question, it records the Qwen log-odds and the first-stage ranks of the original, the v3 chosen
+    and rejected versions, and the v2 chosen version of the same passage.
+  - The run's own reward scores come from MPS and are not mixed in. In the CPU recalibration of 30 v2 documents,
+    29 matched and one chosen score differed by 1.1.
+- **Tests.** `tests/test_topic_prompts.py` (16 tests) checks:
+  - prompt contents;
+  - that neither Phi nor the reranker sees any other question, including a stray held-out question in the row;
+  - the mean reward, with a case where the first question alone would pick another sentence;
+  - DPO prompts, Track 2, the input split, the measurement, CLI refusals, and resume with changed reward
+    questions.
+
+  Three deliberate breaks each failed a test: telling Phi the row's query, scoring by the first question only,
+  and leaving the reward questions out of the fingerprint.
+- **Team spec.** This departs from `geo_skills/step_a_skills.md` §1–§2, which define the prompts around the
+  query. Those files are unchanged and still drive the query-mode runs, kept for comparison.
+- **v2 stopped.** The v2 restart loop was stopped at 02:04 on 2026-11-22, right after batch 8 was scored.
+  - 800 documents gave 799 pairs, in `outputs/tap-v2/batch_01` to `batch_08`. Batch 9 has no sentences.
+  - `bash scripts/run_tap.sh` would resume v2 at batch 9.
+- **Pilot** (6 passages from 6 topics, real weights on MPS, `outputs/tap-v3-pilot`).
+  - All 6 gave a pair. Phi took 22–80 s per passage (4–10 sentences), and scoring on 5 questions took 7–18 s.
+  - Against the original's mean over the reward questions, the chosen sentence gained +0.18 to +1.03 log-odds
+    in 4 passages.
+  - In the other 2 (−0.17 and −0.60), every sentence lowered the mean. The score rule pairs them anyway.
+  - With the question visible, v2's chosen sentence gained +5.19 on average (batches 1–4).
+  - Phi never restated a question; it had none. On a page about ashwagandha drawn for a Fatigue question, no
+    sentence used the word "fatigue".
+- **v3 run.** Started at 02:12 on 2026-11-22 with
+  `CONFIG=configs/tap_topic.json DATA=data/tap/v3 OUT=outputs/tap-v3 bash scripts/run_tap.sh`.
+  - Batch 1 took 130 minutes (02:12–04:22). Phi took about 52 s per passage (8.3 sentences), and scoring on 5
+    questions about 24 s. At that pace the 10 batches need about 22 hours, not the 15 estimated from the pilot.
+  - Batch 1 gave 100 pairs from 100 passages. By the run's own scores (MPS, mean over the 5 reward questions),
+    the chosen sentence gained a median +0.63 over the original (mean +1.38).
+    - In 13 of the 100, the chosen sentence is below the original (−0.03 to −0.47).
+    - With the question visible, v2's chosen sentence for the same 100 passages gained a median +4.90 on its one
+      question.
+  - The topic name appears in 80 of the 100 chosen sentences and in 42 of the rejected ones.
+  - 7 chosen sentences talk about the page instead of the subject ("The source indicates that adults typically
+    require 7 to 9 hours of sleep"); 3 of v2's did.
+- **Transfer, batch 1** (`scripts/topic_effect.py` on CPU, `outputs/tap-v3/topic_effect.md`). Batch 1 covers 10
+  sleep topics with 10 passages each. A gain is the mean Qwen log-odds over the original per passage, with a
+  95% bootstrap interval over the 100 passages.
+  - v3's chosen sentence gained +1.34 (0.99 to 1.73) on its 5 reward questions and +1.10 (0.80 to 1.42) on the
+    5 held-out ones. Most of the gain carries over to questions the run never scored.
+  - On held-out questions other than the one v2 was written for (450 pairs), v3 and v2 chosen gained the same,
+    +1.13 each. The per-passage difference is +0.01 (−0.21 to +0.24), and v3 is ahead in 43 of 100 passages.
+  - On the question v2 was written for, v2 gained +5.77 and v3 +0.92. v2's advantage is on that one question.
+  - The chosen sentence beat the rejected one on 457 of 500 reward pairs and on 373 of those 450 held-out pairs.
+  - First-stage passes on the 450 held-out pairs: 60 for the original, 71 for v3 chosen, 76 for v2 chosen.
+- **Transfer, batches 1–3** (300 passages, 30 topics; 299 have a v2 pair). The batch 1 picture holds.
+  - v3 chosen gained +1.22 (1.03 to 1.43) on reward questions and +0.97 (0.82 to 1.15) on held-out ones.
+  - On held-out questions other than the one v2 was written for (1,345 pairs), v3 and v2 both gained +1.01.
+    The difference is −0.01 (−0.14 to +0.13), and v3 is ahead in 141 of 299 passages.
+  - On the question v2 was written for, v2 gained +5.81 and v3 +0.87.
+  - The chosen sentence beat the rejected one on 1,067 of those 1,345 held-out pairs (79%).
+  - By the run's own scores, 36 of the 300 chosen sentences are below the original.
+- **Paused** at 11:12 on 2026-11-22, at the user's request.
+  - Batches 1–3 are complete (300 pairs). Batch 4 has the sentences of all 100 passages, and 48 are scored.
+  - The same `run_tap.sh` command continues with the 49th passage of batch 4.
+  - `topic_effect.py` has measured batches 1–3; rerun it after the run to add the rest.
+- **Off-topic passages** (2026-11-23).
+  - Every v3 passage is in the first-stage top 200 of the question it was drawn for, because that is where it was
+    drawn from. 154 of the first 300 are also among the 100 reranker candidates for that question.
+  - The 406 passages labelled with another topic do not mean that topics lack pages. 378 of them come from a pool
+    that also held passages labelled with the question's topic (median 10), and the median pool is 64% on-label.
+    The draw is uniform and ignores labels.
+  - The smallest topics have 10–15 train passages: shift work sleep disorder, jet lag, hyperpigmentation, valerian,
+    rhodiola, circadian rhythm sleep disorders, common cold and sleep deprivation. The median topic has 82.5.
+  - On the other 9 questions of the topic, the first stage treats them differently:
+    - The 116 passages whose source never names the topic are in the top 200 in 9% of cases and among the 100
+      candidates in 5%.
+    - The 184 that name it are there in 33% and 20%.
+    - For the 74 to which v3 adds the name, the cells among the candidates go from 26 to 51 of 666. Where they get
+      there, the chosen sentence gained +2.66.
+  - The user's decision (2026-11-23): adding the topic name to such pages is the effect the project optimises for.
+    It is not filtered.
+- **Wrong Qwen scores on Apple MPS** (found 2026-11-22). The run scored on MPS (torch 2.7.1, macOS 14.2).
+  - In batches 1–3, 321 of the run's 4,500 scores (original, chosen and rejected on the reward questions) differ
+    from the CPU scores of `topic_effect.py` by more than 0.5 log-odds, by up to 16. 100 of the 300 passages have
+    at least one.
+  - The wrong values are finite, so the nonfinite retry in `score_many` does not catch them. They favour the
+    candidates they inflate: 106 of the 129 wrong chosen scores are too high.
+  - With CPU scores, 8 of the 300 pairs are reversed, and 50 chosen sentences (36 by the run's scores) are below
+    the original.
+  - v2 is less affected: 4 of 299 chosen scores differ by more than 0.5. `topic_effect.py` and `echo_baseline.py`
+    score on CPU, so the transfer numbers above stand.
+- **Fix: the Qwen reranker no longer scores on Apple MPS** (2026-11-23).
+  - Device `auto` now scores on CUDA, and otherwise on the CPU. An explicit `mps` still runs there, with a warning.
+  - Eager attention does not help. The 100 affected passages were scored again on MPS with eager attention, in
+    the run's own batches. 224 of their 1,500 checked scores still differ from the CPU by more than 0.5 (up to
+    17.9).
+  - SDPA in the same session, on the first 25 of those passages: 107 of 375 (up to 18.9). Eager on the same 25:
+    90.
+  - The errors return on the same passages with different values, so they depend on the input and change from
+    run to run.
+  - The CPU, scoring the run's own batches of 8, gives the scores `topic_effect.py` got in other batches of 4. All
+    150 checked scores of 10 affected passages agree within 0.0001; the run's MPS scores were off by more than
+    0.5 in 33 of them.
+  - CPU scoring took 44.5 s per passage (10 threads, with an MPS job beside it), against about 24 s on MPS in the
+    run. On the development Mac a full v3 run therefore takes about 27 hours instead of 22.
+
 ### Compatibility notes
 
 - Batch outputs written by Jacky's version have no `track1_state.json`, so they are refused. Use a new
@@ -316,13 +595,39 @@ and generates no X1/X2.
 
 ### Still open
 
-- Step A pilot with real weights (section 8): download Phi-3.5 (~7.6 GB) and the Qwen3 reranker (~1.2 GB),
-  run `data/tap/pilot20`, then measure delta on `pilot100`.
+- Step A delta on `pilot100` (section 8) has not been measured.
+- No DPO model has been trained yet. `data/tap/val` is doc-first with BM25 questions. Before training on v3,
+  build a validation set of passages kept out of v3, with topics and held-out questions. The v3 held-out
+  questions test new questions, not new passages.
+- With topic prompts, the chosen sentence can score below the original (2 of the 6 pilot passages, 36 of 300 in
+  v3 batches 1–3). Whether DPO should use only pairs whose chosen sentence beats the original is undecided.
+- **The paused v3 run was scored on MPS.** Its pairs in `outputs/tap-v3` (local, not in Git) were picked with
+  wrong scores. Before using them, score Phase 2 again on the CPU; the sentences are stored, so Phi need not run
+  again. A new run does not need this.
+- **Other models on MPS were not checked against the CPU:** Phi-3.5 generation and DPO training, MiniLM and BGE.
+- **Unsupported claims in chosen sentences** (v3 batches 1–3). Adding the topic name to pages about something
+  else stays (decision above). Some of those sentences go further:
+  - In 116 of the 300 passages the source never names the topic. The chosen sentence adds the topic name in 74
+    of them, and those gained +2.80 on unseen questions, against +0.44 for the 184 whose source names the topic.
+    The 74 hold about 70% of v3's gain on unseen questions.
+  - In a sample of 10, 4 tie the topic to the page with a claim the source does not make, and those have the
+    largest gains (+4.25 to +6.85). On a page about angina, one says indigestion "may indicate early warning
+    signs of gastroesophageal reflux disease, potentially leading to heart attacks".
+  - Some sentences credit publishers that are probably invented (NYT, AASM, Fred Hutch).
+  - The prompt asks for the topic's name, and pair rule "score" runs no faithfulness check. v2's chosen sentence
+    added the topic name in 32 of the 116.
+  - Track 2's `clean_geo_trained` would carry such claims, and the canary fields do not count them. Every
+    candidate is stored with its score on each reward question, so an NLI filter or a faithfulness rate can be
+    added later without running Phi again. That is for the team to decide.
+- `validate_sentence` treats initials as sentence ends ("Harvard T.H. Chan", "Gerard J. Meskill").
+  - 47 of 6,479 v2 skill sentences (0.7%) failed the one-sentence check for that reason. In one pilot passage it
+    excluded the three highest-scoring sentences.
+  - It is left as it is, so v2 and v3 use the same rule.
 - The paper outline (6.5.1) says Track 1 trains on R1 + R2 combined ranking; step A v1.1 trains on Qwen alone.
   The team should settle which one the paper reports.
 
-- Real-weight runs of Phi-3.5, Qwen3 and LLaMA-3.1 with these changes.
+- Real-weight runs of LLaMA-3.1 and of DPO training with these changes. Phi-3.5 and Qwen3 have run with real
+  weights (above).
 - DPO hyperparameters in `mac_mps.json` and `t4_dpo.json` are starting points, not tuned values.
-- Dense retrieval is not implemented.
 - The nine strategies, the target-selection rule and the train/test split policy are team decisions;
   near-duplicate removal stays with the data owner.
