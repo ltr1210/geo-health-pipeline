@@ -131,8 +131,50 @@ size but not the device, so copying those batch directories (and the top-level `
 from batch 3; `BATCH=50` must stay. The reranker options say `device: cpu`, which also works on a CUDA machine.
 **Do not start the v4 full run in this form.** The pilot's measurement (CHANGELOG, "DPO pilot on v4 pairs", result
 of 2026-11-24 12:06) found the trained v4 edit at +0.57 against +1.25 for the v3 trained sentence and +2.29 for a
-fixed template question on the same passages; the format will change (a broad, topic-naming question instead of
-page-specific ones), and with it the fingerprint, so a run started now would be thrown away.
+fixed template question on the same passages.
+
+## The full run to make now (2026-11-24 afternoon): v3 sentences on the v4 inputs
+
+Until a format built on the template finding exists, the full run is the **v3 sentence format** (`configs/tap_topic.json`:
+Phi is told the topic, writes one sentence for the start of the body), the best learned format measured so far, on
+the **v4 inputs** (`data/tap/v4`: the same 1,000 passages, five reward questions per topic, three intents held out in
+every topic), so that its pairs and both pilots are comparable page by page. The v3 config accepts the v4 inputs
+(checked with the mock backends). Four steps; every one resumes with the same command:
+
+```bash
+# 1. Step A: 1,000 passages in 10 batches of 100. On a CUDA machine Phi and Qwen both run on the GPU and the process
+#    need not restart (STOP_AFTER=0). run_tap.sh runs offline by default; the first start needs the two models, so
+#    run it online (HF_HUB_OFFLINE=0) or download microsoft/Phi-3.5-mini-instruct and Qwen/Qwen3-Reranker-0.6B first.
+HF_HUB_OFFLINE=0 CONFIG=configs/tap_topic.json DATA=data/tap/v4 OUT=outputs/tap-v3-full BATCH=100 STOP_AFTER=0 bash scripts/run_tap.sh
+
+# 2. Training pairs: every batch, without the 100 evaluation passages (data/tap/v4/eval_passages.json: topics
+#    T031-T100, the passages both pilots were measured on).
+python -I - <<'EOF'
+import json, glob
+keep = set(json.load(open('data/tap/v4/eval_passages.json'))['doc_ids'])
+rows = [l for f in sorted(glob.glob('outputs/tap-v3-full/batch_*/preferences.jsonl')) for l in open(f) if l.strip()]
+train = [l for l in rows if json.loads(l)['source_doc_id'] not in keep]
+open('outputs/tap-v3-full/preferences_train.jsonl', 'w').writelines(train)
+print(len(rows), 'pairs,', len(train), 'for training')
+EOF
+
+# 3. DPO (configs/dpo_topic.json: LoRA r 8, lr 5e-5, beta 0.1, accumulation 4, 450 steps = about two epochs of 900
+#    pairs, bfloat16; on a T4 set "dtype": "float16"). The adapter lands in outputs/dpo-v3-full/adapter.
+python -I -m geo_pipeline.cli train --config configs/dpo_topic.json --preferences outputs/tap-v3-full/preferences_train.jsonl --out outputs/dpo-v3-full
+
+# 4. Evaluation on the 100 held-out passages: base vs trained vs the template question, each against the topic's ten
+#    questions. `score` needs work/corpus_all.jsonl (README: get_corpus.py export) for the first-stage ranks.
+python -I scripts/trained_effect.py generate --config configs/tap_topic.json --data data/tap/v4 --passages data/tap/v4/eval_passages.json --adapter outputs/dpo-v3-full/adapter --out outputs/dpo-v3-full/eval
+python -I scripts/trained_effect.py score --config configs/tap_topic.json --data data/tap/v4 --out outputs/dpo-v3-full/eval --device cuda
+```
+
+Expected on the development Mac: about 60 s per passage in step A (17 h for 1,000), 50 steps of DPO in 44 minutes;
+a GPU should be faster. The pilots' measurements of the same 100 passages (`outputs/dpo-v3-pilot/eval/topic_effect.jsonl`,
+`outputs/dpo-v4-pilot/eval/trained_effect.jsonl`) are on the development Mac: send back `outputs/dpo-v3-full/eval/
+trained_effect.jsonl`, or the adapter, for the side-by-side (`trained_effect.py score --compare`). On a Mac, keep
+`STOP_AFTER=25` (MPS memory) and expect Qwen on the CPU. The development Mac's `outputs/tap-v3` (the paused v3 run on
+the v3 inputs, 348 pairs scored on MPS) is not part of this. `data/tap/val` (95 passages, none of them in `data/tap/v4`)
+is a second, fully external evaluation set once `trained_effect.py` can take its inputs.
 
 ## Outputs consumed by the metrics teammate
 

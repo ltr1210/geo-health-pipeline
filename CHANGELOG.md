@@ -817,6 +817,11 @@ interval over passages; "passes" = cells in the first-stage top 100.
   plausibility and page fit. Whether a Phi-written broad question or the fixed template is better, and what a lead
   sentence adds on top, is a Qwen-only measurement on these 100 passages (no Phi needed): template title alone,
   template lead alone, template title plus the v3 sentence, and so on.
+- The full run meanwhile (decided 2026-11-24 afternoon, for Jacky's GPU): the v3 sentence format on the v4 inputs
+  (`configs/tap_topic.json` with `data/tap/v4`; the mock backends ran the combination), DPO on the pairs of the 900
+  passages outside `data/tap/v4/eval_passages.json` (the pilots' 100 evaluation passages, now in the inputs) with
+  the new `configs/dpo_topic.json` (450 steps, about two epochs), and `trained_effect.py` on those 100 passages.
+  PIPELINE_HANDOFF.md, "The full run to make now", has the four commands.
 
 ### Compatibility notes
 

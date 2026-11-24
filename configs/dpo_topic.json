@@ -1,0 +1,21 @@
+{
+  "trainer_options": {
+    "model_name": "microsoft/Phi-3.5-mini-instruct",
+    "device": "auto",
+    "dtype": "bfloat16",
+    "max_steps": 450,
+    "max_length": 2176,
+    "max_prompt_length": 2048,
+    "min_score_gap": 0.1,
+    "learning_rate": 5e-05,
+    "beta": 0.1,
+    "lora_r": 8,
+    "lora_alpha": 16,
+    "lora_dropout": 0.0,
+    "lora_target_modules": "auto",
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 4,
+    "gradient_checkpointing": true,
+    "seed": 42
+  }
+}
