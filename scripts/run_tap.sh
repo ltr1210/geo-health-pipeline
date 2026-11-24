@@ -6,7 +6,10 @@
 #   DATA=data/tap/v1 OUT=outputs/tap-v1 bash scripts/run_tap.sh   # the doc-first v1 run (stopped after batch 6)
 #   bash scripts/run_tap.sh                                         # the question-visible v2 run (stopped after batch 8)
 #   CONFIG=configs/tap_topic.json DATA=data/tap/v3 OUT=outputs/tap-v3 bash scripts/run_tap.sh   # topic prompts (v3, the full run)
+#   CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 OUT=outputs/tap-v4 BATCH=50 STOP_AFTER=15 bash scripts/run_tap.sh  # v4
 #
+# - MAX_BATCHES=N stops (exit 0) once N batches are finished, so the first batches of a run can feed a DPO pilot
+#   (scripts/run_dpo_pilot.sh) and the same command without it continues the run later. Default 0: run to the end.
 # - Question-first inputs (select_by_retrieval.py; selection.json has "question_first": true) keep their questions.
 #   Doc-first inputs (get_corpus.py tap) get theirs from the Qwen reranker the first time (assign_questions.py).
 # - One caffeinate -i, held from start to end, keeps the Mac from idle sleep (no system setting is changed). With
@@ -27,7 +30,9 @@ OUT=${OUT:-outputs/tap-v2}
 BATCH=${BATCH:-100}
 TRIES=${TRIES:-20}
 STOP_AFTER=${STOP_AFTER:-25}
+MAX_BATCHES=${MAX_BATCHES:-0}
 PY=${PY:-.venv/bin/python}
+finished_batches() { ls -d "$OUT"/batch_*/track1_summary.json 2>/dev/null | wc -l | tr -d ' '; }
 mkdir -p "$OUT/logs"
 export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 caffeinate -i -w $$ &   # no idle sleep until this script exits, restarts included
@@ -61,6 +66,11 @@ while :; do
   "$PY" -m geo_pipeline.cli track1 --config "$CONFIG" --train-data "$DATA/train.jsonl" \
     --queries "$DATA/queries.jsonl" --out "$OUT" --batch-size "$BATCH" $STOP_ARGS > "$LOG" 2>&1
   code=$?
+  if [ "$MAX_BATCHES" -gt 0 ] && [ "$(finished_batches)" -ge "$MAX_BATCHES" ]; then
+    echo "$(date '+%F %T') $(finished_batches) batches finished (MAX_BATCHES=$MAX_BATCHES); stopping here, the same command without MAX_BATCHES continues" \
+      | tee -a "$OUT/logs/attempts.log"
+    exit 0
+  fi
   if [ "$code" -eq 3 ]; then   # stopped on purpose (STOP_AFTER documents or a scored batch); all on disk
     echo "$(date '+%F %T') attempt $n paused on purpose ($STOP_AFTER documents or a scored batch); next process starts fresh" \
       | tee -a "$OUT/logs/attempts.log"

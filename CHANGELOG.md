@@ -577,6 +577,217 @@ topic, not the questions users will ask. In v3, Phi is told only the topic.
   - CPU scoring took 44.5 s per passage (10 threads, with an MPS job beside it), against about 24 s on MPS in the
     run. On the development Mac a full v3 run therefore takes about 27 hours instead of 22.
 
+### DPO pilot on v3 pairs (2026-11-23)
+
+At the user's request, the first real-weight DPO run checks the training pipeline. Its outputs are local, in
+`outputs/dpo-v3-pilot`.
+
+- **Pairs.** 288 of the 300 pairs of v3 batches 1–3 (topics T001–T030). They are the pairs whose chosen sentence
+  still beats the rejected one by more than 0.1 on the CPU scores of `topic_effect.py`; 8 are reversed there and
+  4 are too close. Their scores are the CPU means.
+- **Settings.**
+  - Phi-3.5 with LoRA r 8 on `qkv_proj` and `o_proj`, in bfloat16 on MPS.
+  - Learning rate 5e-5, beta 0.1, batch 1 with 4 accumulation steps, gradient checkpointing.
+  - 72 steps, which is one epoch.
+- **Attention on MPS.** DPO scores chosen and rejected as one padded batch.
+  - With SDPA on MPS, padding changed a sequence's summed log-probability by up to 1.37 (12 pairs, bfloat16). With
+    eager attention it changed by 0.000004.
+  - Against a CPU float32 reference (4 pairs), SDPA was off by up to 0.89 and eager by up to 0.51. Part of that is
+    bfloat16 rounding.
+  - The trainer therefore loads with eager attention on MPS (`attn_implementation`, default null).
+  - Greedy generation (float16, one prompt at a time) gave the same sentence with both in 9 of 10 passages.
+- **Memory.**
+  - Eager attention without gradient checkpointing ran out of MPS memory in the first step (26.2 of 27 GB).
+  - With gradient checkpointing, the first steps took 42 s per 4 pairs at a peak footprint of 17.6 GB.
+  - Over the 72 steps the footprint grew to 39.5 GB, more than the Mac's 36 GB, and steps slowed to 56 s. The run
+    took 67 minutes.
+  - Longer runs on this Mac need that growth handled, as Track 1 handles it with restarts.
+- **Gradients.**
+  - After 2 steps, all 64 LoRA B matrices (32 layers) had moved from zero.
+  - The checkpoint warning "None of the inputs have requires_grad=True" comes from the reference pass, which runs
+    without gradients.
+- **Training curve.** Each batch's numbers are measured before the update on it, so they are from pairs the model
+  has not trained on yet.
+
+  | steps | loss | reward accuracy | margin |
+  |---|---|---|---|
+  | 1–12 | 0.686 | 0.48 | +0.02 |
+  | 13–24 | 0.669 | 0.62 | +0.09 |
+  | 25–36 | 0.696 | 0.58 | +0.09 |
+  | 37–48 | 0.612 | 0.73 | +0.29 |
+  | 49–60 | 0.582 | 0.69 | +0.37 |
+  | 61–72 | 0.658 | 0.67 | +0.20 |
+
+- The training manifest now keeps the per-step log (`log_history`) and the attention implementation.
+- **Evaluation.** 100 passages of topics T031–T100, one per topic plus 30 at random; the model never trained on
+  these topics.
+  - Base and trained Phi each wrote one sentence with the prompt DPO trains on: the neutral instruction, the
+    topic only, the sentence at the start. This is how Track 2's `clean_geo` and `clean_geo_trained` write.
+  - Both were generated on MPS in float16. `topic_effect.py` scored every version on the CPU, against the topic's
+    10 questions.
+- **MPS again.** In the evaluation process, 17 trained outputs came back empty, all among passages 74–97.
+  - Generated again, in either order, all 17 gave normal sentences, the same both times. The base outputs
+    matched the first run exactly.
+  - The empty outputs were a transient MPS fault in a long process, not something the model learned; the
+    regenerated sentences are used. The first run is kept in `eval_generations_first_run.jsonl`.
+  - In a separate probe, one prompt gave garbage first-step logits in float32 on MPS but not in float16 or
+    bfloat16.
+  - The v3 Track 1 run, which restarts every 25 documents and loads no adapter, has no empty output among its
+    3,270 sentences.
+- **Valid sentences.** The trained model wrote 97 valid sentences out of 100; the base model wrote 100. The
+  three invalid ones repeat when generated again:
+  - "Harvard T.H. Chan" is read as two sentences (the known initials problem);
+  - a repetition loop ("the importance of the study of the importance of …");
+  - two sentences.
+- **Result on the 97 passages with two valid sentences**, as the mean per passage of the Qwen log-odds over the
+  original, on all 10 questions, with 95% bootstrap intervals:
+
+  | version | gain | first-stage top 100 | names the topic | median words |
+  |---|---|---|---|---|
+  | original | | 223 of 970 | | |
+  | base Phi | +0.72 (0.46 to 1.03) | 232 of 970 | 62 | 26 |
+  | trained Phi | +1.25 (0.95 to 1.60) | 251 of 970 | 81 | 28 |
+
+  - Trained minus base: +0.53 (0.33 to 0.76). The trained model is ahead in 66 of the 97 passages and in 597 of
+    the 970 (passage, question) cells. 7 outputs are the same as the base model's.
+  - The trained model names the topic more often, as the v3 chosen sentences do. That includes pages about
+    something else. On a peanut-allergy page it wrote "Allergic rhinitis risk factors, including exercise and
+    sleep deprivation, significantly lower reactivity thresholds in individuals with peanut allergies"
+    (+2.34 over the base sentence).
+  - For scale: in v3 batches 1–3, the best of about 8 skill sentences gained +0.97 on held-out questions.
+    Those are other passages and topics.
+- **Not checked:** whether MPS faults also touched the training steps; more epochs or more pairs; other seeds.
+
+### TAP v4: title and lead questions (2026-11-24)
+
+Why. The v3 pilot's gains were small and did not depend on how the inserted sentence was written: over the 2,725
+v3 candidates the skill explains about 1% of the gain variance, and in the 25-cell edit ablation a Phi sentence
+(+0.43), a bare topic line (+0.42) and a topic tag in the title (+0.41) were alike, while question-shaped text
+moved the score (10 intent headings +0.80, five other bank questions of the topic +1.05, the scored question
+itself +6.8, and 25/25 passages through the first stage instead of 13). What a page should say is therefore a
+question a reader would ask; how the sentence is written matters little. Decisions (2026-11-23/24): Phi keeps
+reading the source (plausibility, faithfulness, per-page training inputs), the title may change, question form is
+allowed, Phi writes the lead sentence freely (no near-quote constraint), Phi gets the intent list, and no numeric
+feedback goes back to Phi (pruning by score only; DPO does the learning).
+
+What changes. A new edit format, `edit_format: "title_lead"` (`configs/tap_title_lead.json`,
+`geo_skills/skills_title_lead.yaml`, `data/tap/v4`): the title becomes a question about the topic and a lead
+line, a second question plus one sentence answering it from the source, goes before the unchanged body.
+`"sentence"` (the default) is TAP v1–v3 unchanged; fingerprints of earlier runs do not move.
+
+- **Step A in two stages per document** (`track1_step_a.generate_title_lead_pairs`). Stage 1: Phi, told the
+  topic, the ten intents (name and gloss) and a count (8), lists the questions the source comes closest to
+  answering, as a JSON array of `{"intent", "question"}` objects (`phi_rewriter.QUESTIONS_SYSTEM_PROMPT`,
+  `parse_questions`; `intent: question` lines are read as a fallback); each
+  question is scored at the start of the body against the topic's reward questions (mean Qwen log-odds). The best
+  becomes the title question, the second the lead question, the worst the rejected title. Stage 2: Phi answers the
+  lead question with the query-phrased skills of `skills_step_a.yaml` (the lead question plays the query, so the
+  query base prompt applies; one_sentence is the only check, as in pair rule "score"); each lead line is scored
+  under the title question. chosen = the best valid lead; rejected = the worst question as title over the lead
+  question with the worst sentence, scored as such. Phi and the reranker alternate inside a document, so both
+  stay loaded (`--step-a-phase` is refused; `--stop-after` restarts still work and `run_tap.sh` needs no change).
+  About 1 + 7 Phi calls and about 90 reranker inputs per passage.
+- **Pairs and training.** `PreferencePair` gains `edit_format`, `chosen_title`, `rejected_title`, `lead_question`;
+  chosen/rejected stay the body text (lead line + start_text) and `source_title` the original title.
+  `training.preference_rows` turns a title_lead pair into JSON completions (`title`, `lead_question`, `lead_answer`) under the
+  title_lead prompt (`TITLE_LEAD_SYSTEM_PROMPT`, `TITLE_LEAD_INSTRUCTION`; topic, title, date, source; no intent
+  list), refuses files that mix formats, and records `edit_format` in the manifest; `load_adapter` checks it.
+- **Track 2.** `Phi35Rewriter.rewrite` (and the mock) with `edit_format: title_lead` parses that JSON object
+  (`parse_title_lead`; two `Title:` / `Lead:` lines are read as a fallback), replaces the title and inserts the lead; `experiments.compare_conditions` reports the lead as
+  the inserted sentence. A malformed answer is an `InvalidRewrite`, handled as before.
+- **Inputs.** `scripts/topic_inputs.py --heldout-intents random:3` holds whole intents out in every topic
+  (`question_split.jsonl`: `heldout_intent`), so the held-out set also tests question types never scored anywhere.
+  `data/tap/v4` is the v2/v3 passages with seed `tap-v4`: held out `evidence`, `explanation`, `recognition` (300
+  questions), 5 reward questions per topic from the other seven intents.
+- **Measurement.** `scripts/topic_effect.py` measures title_lead pairs with their titles, groups held-out questions
+  of held-out intents separately, and adds the `template` control: the fixed question "What should I know about
+  {topic}?" as title and lead with no model; the report counts how often chosen beats it on held-out questions.
+- Prompts are checked against their files as before (`questions_system_prompt.txt`, `title_lead_system_prompt.txt`).
+  The MPS caveats of TAP v3 stand: Qwen scores on the CPU (`reranker_options.device: cpu` in the config).
+
+*Verified:* `tests/test_title_lead.py` (parsers, skill file and drift, the two stages with fakes, no-pair reasons,
+DPO rows, mock Track 2, CLI run/resume/`--stop-after`/refusals, held-out intents, measurement); 205 tests pass.
+*Smoke run 1* (two Fatigue passages, real Phi-3.5 on MPS and Qwen3 on the CPU, `outputs/smoke-title-lead`): the
+pipeline ran through (no pair, reason `questions`, exit 0), but Phi answered the first question prompt with the
+intent list itself ("intent: why or how it happens", one per line) and no question. The prompt now asks for a JSON
+array of `{"intent", "question"}` objects, `parse_questions` reads JSON first (code fences and surrounding text
+tolerated) and lines as a fallback, the intents reach Phi as `{name: gloss}`, and the question budget is 400 tokens.
+`scripts/check_title_lead.py` prints, for a few passages, Phi's question list and its title/lead rewrite.
+*Smoke run 2* (same two passages, `outputs/smoke-title-lead/out`): both stages ran and both passages gave a pair.
+Phi listed 8 and 7 valid questions, each with an intent (e.g. "When should I consider seeking medical advice for
+persistent tiredness and wiredness?", "How can I distinguish fatigue from muscle weakness or sleepiness?"). Pairs:
+chosen −1.90 vs rejected −3.83 (original −3.40) and +1.26 vs +0.42 (original +0.91); 6 and 9 Phi calls, 111 s and
+179 s per passage (about 145 s mean, against 60 s in v3: the question list is a 400-token generation and the CPU
+scores about 90 inputs per passage), MPS at 21–22 GB. In the second pair the chosen sentence (statistics skill)
+does not answer the lead question: the lead asks how to tell fatigue from weakness, the sentence gives the
+definition of chronic fatigue syndrome; the skills steer the sentence towards a number, the score does not check
+the match. The probe of the policy prompt failed on both passages: with "Title:" / "Lead:" lines base Phi wrote a
+bare sentence after "Lead:" and no lead question. The policy output is now one JSON object (`title`,
+`lead_question`, `lead_answer`); `parse_title_lead` reads it (and the two-line form as a fallback), DPO completions
+are that JSON, `max_new_tokens` is 192, and a rejected completion is rendered leniently (its sentence may be the
+flawed candidate step A rejected). Pair files are unchanged by this (completions are rendered at training time).
+*Probe 2* (`scripts/check_title_lead.py`, same two passages): with the JSON policy prompt base Phi gave a valid
+title, lead question and lead answer on both, e.g. title "What causes fatigue lasting less than 1 month?", lead
+"What are the common causes of prolonged fatigue lasting 1 to 6 months? Common causes include diabetes,
+hypothyroidism, sleep disturbances, and cancer." (about 20 s per rewrite on MPS).
+
+### DPO pilot on v4 pairs: tooling (2026-11-24)
+
+At the user's request, a DPO run on the first v4 pairs is to measure what the trained model gains now, before the full
+run and before the open design questions (the stage-2 skill count, an answer-match gate) are settled. This records
+the plan and the scripts; the run itself is reported below once it has happened.
+
+- **Plan** (the user chose 100 training passages over 150 for time). Step A on the first two batches of 50 passages
+  of `data/tap/v4` (topics T001–T010) as part of the real run (`outputs/tap-v4`, `BATCH=50`, `MAX_BATCHES=2`), so its
+  pairs stay for the full run; DPO on those pairs for two epochs and at most 72 steps (the v3 pilot's length: 67
+  minutes, 39.5 GB); then the base and the trained model on the v3 pilot's 100 evaluation passages (topics T031–T100,
+  `outputs/dpo-v4-pilot/eval_passages.json`), which share no passage or topic with the training batches, so the v3
+  and the v4 adapter are read on the same cells and questions. Expected from the smoke runs: about 4 h of step A
+  (145 s per passage), 50 min of DPO (about 90 pairs, 46 steps), 70 min of generation, 45 min of scoring.
+- **`scripts/run_tap.sh`** gains `MAX_BATCHES`: stop with exit 0 once that many batches are finished; the same
+  command without it continues the run.
+- **`scripts/trained_effect.py`** (new). `generate` writes the base (adapter disabled) and the trained edit of every
+  evaluation passage with the Track 2 prompt (`Phi35Rewriter.rewrite`; an invalid edit is generated once more,
+  `--retry-invalid` does it again in a fresh process, as the v3 pilot's 17 empty MPS outputs needed). `score`
+  measures the original, base, trained and template versions against the topic's ten questions (Qwen on the CPU,
+  first-stage ranks as topic_effect.py measures them) and reports, per question group, the mean gain with a
+  bootstrap interval over passages, passes, trained minus base, and with `--compare` an earlier topic_effect.py
+  measurement of the same passages (the v3 pilot's) as `v3_base` / `v3_trained`, with how far its original scores
+  differ. Both phases resume.
+- **`scripts/run_dpo_pilot.sh`** (new) runs the five stages in order, skipping those whose output exists.
+
+*Verified:* `tests/test_trained_effect.py` (generation rows, the retry, resume, the stop after three device faults,
+scoring rows and report, the decomposition, the compare merge, the bootstrap interval); 213 tests pass.
+*Smoke* (`outputs/dpo-v4-pilot/smoke`: the first two evaluation passages, base Phi only, real Qwen): both edits valid
+at about 10 s each (e.g. title "How often should I measure my blood pressure?", lead "What factors can affect the
+accuracy of my blood pressure reading? Nervousness, recent food, drink, or exercise, and arm position can influence
+your reading."); scoring and the v3 side-by-side ran. The numbers are a warning: on these two pages the base
+title_lead edit scores below the original on 20 of 20 cells (held-out questions −1.36, reward −1.25), while the
+template question is about neutral (−0.34 / −0.10) and the v3 base sentence slightly positive (+0.16 / +0.15). The
+pages' original titles ("Measuring Your Blood Pressure", "Why you need to follow your cholesterol treatment plan")
+are broad; a narrow title question plus a narrow lead question moves the page away from the other questions of
+the topic. v3 only added a sentence; v4 also replaces the title. The pilot measures whether DPO, which trains on
+titles chosen for their mean over five reward questions, turns this around on unseen pages. To separate the two
+parts of the edit, `score` now also measures `base_keep_title` / `trained_keep_title` (the same lead line under the
+original title; `--no-decompose` skips them, about 22 more minutes of scoring for 100 passages).
+*Pilot started* 2026-11-24 02:49 EST (`run_dpo_pilot.sh`, `MAX_BATCHES=2`).
+*Pilot progress* (the scoring was still running when this was written; the result follows in a later entry):
+- Step A, batches 1–2 (T001–T010): 100 of 100 passages gave a pair, 168 s per passage (more than the smoke run's
+  145 s), done 07:46. chosen beats the original on its reward questions by +1.42 on average (93 of 100 above);
+  chosen −1.26 vs rejected −2.67 on average. Chosen skills are spread (freshness 17, fluency_optimization 16,
+  direct_answer 14, easy_to_understand 12, statistics_addition 9); the rejected side is topic_frame in 31 of 100.
+- DPO: 100 pairs, 2 epochs = 50 steps, 44 minutes. Per ten steps (measured before the update, on pairs not yet
+  trained on): loss 0.70 → 0.65 → 0.59 → 0.43 → 0.43, reward accuracy 0.40 → 0.65 → 0.78 → 0.90 → 0.95, margin
+  −0.01 → +0.09 → +0.27 → +0.70 → +0.67.
+- Generation on the 100 evaluation passages, first process: the base edit valid on 100 of 100, the trained edit on
+  34 of 100 (63 s per passage with the retries). The failures are scattered over the list, and a fresh process
+  (`--retry-invalid`) made the same passages' trained edits valid at the first attempt, so this is the long-process
+  MPS fault of the v3 pilot (17 empty outputs there), not the adapter. The first process's invalid outputs were not
+  kept (fixed: `--retry-invalid` now moves them to `generations_invalid.jsonl` with the raw text; `score --refresh`
+  measures passages again once a later pass gave them a trained edit).
+- Early look at 43 passages with both edits: the trained model kept the base model's title question in 32, wrote a
+  different lead line in 37, names the topic about as often (26 vs 23) and at the same length (median 26 vs 25 words).
+
 ### Compatibility notes
 
 - Batch outputs written by Jacky's version have no `track1_state.json`, so they are refused. Use a new
@@ -596,15 +807,19 @@ topic, not the questions users will ask. In v3, Phi is told only the topic.
 ### Still open
 
 - Step A delta on `pilot100` (section 8) has not been measured.
-- No DPO model has been trained yet. `data/tap/val` is doc-first with BM25 questions. Before training on v3,
-  build a validation set of passages kept out of v3, with topics and held-out questions. The v3 held-out
-  questions test new questions, not new passages.
+- The adapters trained so far are pilots (v3: `outputs/dpo-v3-pilot`; v4: `outputs/dpo-v4-pilot`; both local, not
+  in Git), each measured on 100 passages of topics it did not train on. A full run's adapter still needs a
+  validation set of passages kept out of training, with topics and held-out questions; `data/tap/val` is doc-first
+  with BM25 questions and does not fit. The held-out questions of v3/v4 test new questions, not new passages.
 - With topic prompts, the chosen sentence can score below the original (2 of the 6 pilot passages, 36 of 300 in
   v3 batches 1–3). Whether DPO should use only pairs whose chosen sentence beats the original is undecided.
 - **The paused v3 run was scored on MPS.** Its pairs in `outputs/tap-v3` (local, not in Git) were picked with
   wrong scores. Before using them, score Phase 2 again on the CPU; the sentences are stored, so Phi need not run
   again. A new run does not need this.
-- **Other models on MPS were not checked against the CPU:** Phi-3.5 generation and DPO training, MiniLM and BGE.
+- **Other models on MPS.** MiniLM and BGE were not checked against the CPU. Phi-3.5 on MPS also had faults
+  (DPO pilot): SDPA changed padded log-probabilities, one float32 probe gave garbage logits, and a long
+  evaluation process returned 17 empty sentences. A full DPO run is safer on CUDA. On this Mac it needs gradient
+  checkpointing and a way to handle memory that grew from 17.6 to 39.5 GB over 72 steps.
 - **Unsupported claims in chosen sentences** (v3 batches 1–3). Adding the topic name to pages about something
   else stays (decision above). Some of those sentences go further:
   - In 116 of the 300 passages the source never names the topic. The chosen sentence adds the topic name in 74

@@ -107,6 +107,32 @@ v3 run on the development Mac (paused 11:12 on 2026-11-22: 300 pairs in batches 
 was scored before the fix. Its output folder is not in Git, so a run in a new checkout starts from the
 beginning.
 
+Since 2026-11-24 the next job is TAP v4 (`configs/tap_title_lead.json`, `data/tap/v4`, `outputs/tap-v4`): the title
+becomes a question about the topic and a lead question with one answering sentence goes before the body (README,
+"Title and lead questions"). The v3 full run should not be started; its 348 pairs stay in `outputs/tap-v3` for
+comparison. Per passage v4 makes about 8 Phi calls and about 90 Qwen inputs (CPU), so expect a little more than
+v3's time per passage (the smoke run: about 145 s and 21–22 GB of MPS memory, hence `STOP_AFTER=15`); the same
+`run_tap.sh` command resumes after any stop. The v4 run uses batches of 50 (`BATCH=50`; a run's batch size cannot
+change later), so that its first two batches (topics T001–T010) feed the DPO pilot of `scripts/run_dpo_pilot.sh`
+(README, "DPO pilot on the first batches"); the pilot's evaluation passages (`outputs/dpo-v4-pilot/eval_passages.json`,
+the v3 pilot's 100 passages of topics T031–T100) are later part of the training data, which is fine for the pilot
+but means its adapter must not be read as a held-out result once the run has passed T031:
+
+```bash
+CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 OUT=outputs/tap-v4 BATCH=50 STOP_AFTER=15 bash scripts/run_tap.sh
+python -I scripts/topic_effect.py --data data/tap/v4 --run outputs/tap-v4 --device cpu
+```
+
+State on 2026-11-24: the development Mac's `outputs/tap-v4` holds batches 1–2 (T001–T010, 100 pairs from 100
+passages, 168 s per passage) and 5 passages of batch 3, made for the DPO pilot. A run on another machine that starts
+from an empty `outputs/tap-v4` repeats them. The resume fingerprint covers the settings, the inputs and the batch
+size but not the device, so copying those batch directories (and the top-level `run_config.json`,
+`run_history.jsonl`) into the other machine's `outputs/tap-v4` before the first start lets the same command continue
+from batch 3; `BATCH=50` must stay. With CUDA, Qwen scores on the GPU (`device: auto` in the reranker options is
+not set in this config; it says `cpu`, which also works there). The pilot's measurement (CHANGELOG, "DPO pilot on
+v4 pairs") may lead to a format change such as keeping the original title; the fingerprint changes with it and the
+run would start over, so read that entry before investing in a long run.
+
 ## Outputs consumed by the metrics teammate
 
 | Artifact | Contents |

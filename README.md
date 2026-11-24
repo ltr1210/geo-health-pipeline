@@ -128,6 +128,35 @@ python -I scripts/topic_effect.py --data data/tap/v3 --run outputs/tap-v3 --comp
 The DPO prompt and Track 2 use the topic too (`"prompt_input": "topic"`; Track 2 cases need a `topic`). CHANGELOG.md,
 "TAP v3: topic prompts", has the details.
 
+**Title and lead questions (v4).** `"edit_format": "title_lead"` (`configs/tap_title_lead.json`,
+`geo_skills/skills_title_lead.yaml`): Phi, told the topic and the ten intents, lists the questions the page comes
+closest to answering; the reranker ranks them; the best becomes the title, the second the lead question, and Phi
+answers that one with the skills. The body stays unchanged. DPO and Track 2 use the policy prompt (topic and source
+only) and one JSON object with `title`, `lead_question` and `lead_answer`. `data/tap/v4` holds three whole intents
+out in every topic:
+
+```bash
+python -I scripts/topic_inputs.py --source data/tap/v2 --out data/tap/v4 --seed tap-v4 --heldout-intents random:3
+CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 OUT=outputs/tap-v4 BATCH=50 STOP_AFTER=15 bash scripts/run_tap.sh
+python -I scripts/topic_effect.py --data data/tap/v4 --run outputs/tap-v4 --device cpu   # also the template control
+```
+
+Phi and the reranker alternate inside each document, so `--step-a-phase` does not apply to this format (`--stop-after`
+restarts do). CHANGELOG.md, "TAP v4: title and lead questions", has the details.
+
+**DPO pilot on the first batches.** `scripts/run_dpo_pilot.sh` runs step A for `MAX_BATCHES` batches of the real
+run (`run_tap.sh` stops after them and continues later without the variable), trains an adapter on their pairs
+(two epochs, at most 72 steps), and measures the base and the trained model on evaluation passages of other topics
+with `scripts/trained_effect.py` (`generate`: the Track 2 edits, base and trained; `score`: Qwen scores and
+first-stage ranks of original, base, trained and the template question, against the topic's ten questions, with
+bootstrap intervals; `--compare` reads an earlier topic_effect.py measurement of the same passages alongside).
+Every stage resumes:
+
+```bash
+CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 TAP_OUT=outputs/tap-v4 BATCH=50 MAX_BATCHES=3 \
+  PILOT=outputs/dpo-v4-pilot bash scripts/run_dpo_pilot.sh
+```
+
 **Long runs.** `bash scripts/run_tap.sh` runs or resumes a job (defaults: `configs/tap_score.json`, `data/tap/v2`,
 `outputs/tap-v2`, batches of 100; `DATA=data/tap/v1 OUT=outputs/tap-v1` for the v1 run):
 
