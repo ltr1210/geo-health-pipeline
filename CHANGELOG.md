@@ -780,9 +780,10 @@ original title; `--no-decompose` skips them, about 22 more minutes of scoring fo
   trained on): loss 0.70 → 0.65 → 0.59 → 0.43 → 0.43, reward accuracy 0.40 → 0.65 → 0.78 → 0.90 → 0.95, margin
   −0.01 → +0.09 → +0.27 → +0.70 → +0.67.
 - Generation on the 100 evaluation passages, first process: the base edit valid on 100 of 100, the trained edit on
-  34 of 100 (63 s per passage with the retries). The failures are scattered over the list, and a fresh process
-  (`--retry-invalid`) made the same passages' trained edits valid at the first attempt, so this is the long-process
-  MPS fault of the v3 pilot (17 empty outputs there), not the adapter. The first process's invalid outputs were not
+  34 of 100 (63 s per passage with the retries). The failures are scattered over the list and began at the third
+  passage of a fresh process, and a second process (`--retry-invalid`) made the same passages' trained edits valid at
+  the first attempt. The cause is unknown: it does not look like the v3 pilot's long-process fault (17 empty outputs
+  late in a process), as a first version of this entry said. The first process's invalid outputs were not
   kept (fixed: `--retry-invalid` now moves them to `generations_invalid.jsonl` with the raw text; `score --refresh`
   measures passages again once a later pass gave them a trained edit).
 - Early look at 43 passages with both edits: the trained model kept the base model's title question in 32, wrote a
@@ -802,7 +803,8 @@ interval over passages; "passes" = cells in the first-stage top 100.
 | v3 trained sentence | +1.25 (+0.92 to +1.60) | +1.15 | +1.36 | +1.51 | 251 of 970 |
 
 - DPO learned something: trained minus base +0.26 (+0.09 to +0.47), ahead in 55 of 96 passages, and the gain is the
-  same on reward-type, held-out and held-out-intent questions, so it transfers across question types.
+  same on reward-type, held-out and held-out-intent questions, so it transfers across question types. This number
+  pools two generation processes that differ (caveat below).
 - The format loses to v3: trained v4 minus trained v3 −0.67 (−0.97 to −0.37), and even the v3 base sentence beats
   the v4 trained edit. Replacing the title is not the reason: the same lead line under the original title scores the
   same (base −0.02, trained +0.03, intervals around zero). The page-specific questions themselves add little.
@@ -812,16 +814,57 @@ interval over passages; "passes" = cells in the first-stage top 100.
   specific questions, chosen for their mean over five reward questions, do not generalize to that.
 - Edits: base valid 100 of 100, trained 96 of 100 (four outputs were not JSON in two attempts), 9 identical; the
   trained model mostly kept the base title question and rewrote the lead line; names the topic in 76 of 96 (base 73).
+- Caveat (added the same afternoon, from the logged rows): trained minus base is +0.05 (−0.04 to +0.15) on the 34
+  passages whose trained edit came from the first, faulty process and +0.38 (+0.11 to +0.73) on the 62 made again by
+  the second, so +0.26 is not a clean estimate. The second group also gains more from the template and from v3 (they
+  are different passages), so the split cannot tell the fault from a selection effect; regenerating the 34 rows in a
+  fresh process would. The template beats the trained v4 edit in both groups (−1.21 and −2.01); v4 loses to v3
+  clearly only in the second (−0.95), not in the first (−0.12, −0.55 to +0.45).
 - Consequence: the v4 full run should not start in this form. The next format should make the title (and perhaps
   the lead question) a broad question that names the topic, with Phi writing only the answering sentence for
   plausibility and page fit. Whether a Phi-written broad question or the fixed template is better, and what a lead
   sentence adds on top, is a Qwen-only measurement on these 100 passages (no Phi needed): template title alone,
   template lead alone, template title plus the v3 sentence, and so on.
-- The full run meanwhile (decided 2026-11-24 afternoon, for Jacky's GPU): the v3 sentence format on the v4 inputs
-  (`configs/tap_topic.json` with `data/tap/v4`; the mock backends ran the combination), DPO on the pairs of the 900
-  passages outside `data/tap/v4/eval_passages.json` (the pilots' 100 evaluation passages, now in the inputs) with
-  the new `configs/dpo_topic.json` (450 steps, about two epochs), and `trained_effect.py` on those 100 passages.
-  PIPELINE_HANDOFF.md, "The full run to make now", has the four commands.
+- Superseded the same day: a first plan for the full run (v3 sentences on 1,000 v4 passages, commands for CUDA, an
+  evaluation on 100 passages whose topics were also in training, "17 h" for step A) contained errors and is replaced
+  by the run on all 12,022 training passages (next entry). What was wrong: nothing showed that Jacky's machine is
+  CUDA (the repository's notes only mention a Mac setting of Jacky's); 17 h counted Phi only (Phi 57 s per passage, Qwen on the CPU
+  another 44.5 s, so about 28 h for 1,000); all 70 topics of the 100 evaluation passages had training passages, so
+  such a result is not comparable with the pilots, which never trained on those topics; a first mock run of the
+  combination only reached sentence generation (a rerun went through scoring: exit 0, no pairs, since mock scores
+  tie). `configs/dpo_topic.json` (450 steps) was written for 900 pairs.
+
+### Full run on all 12,022 training passages: inputs (2026-11-24)
+
+The user decided on 2026-11-24 to run step A over every training passage of the corpus, in the v3 sentence format
+(the v4 format lost to it in the pilot above). `scripts/full_inputs.py` builds the inputs in a few seconds, and
+`data/tap/full/reference.json` holds its digests (`--expect` compares a build on another machine with them).
+
+- **Topics.** Every passage gets one topic: the 1,000 passages of `data/tap/v4` keep theirs; 7,160 other passages in
+  some question's first-stage top 200 (`data/tap/v2/candidates.jsonl`) get the topic of one of those questions, drawn
+  with `Random("tap-full:<doc_id>")`; the remaining 3,862 keep the topic of their title or URL. Reward questions and
+  the question split are v4's. The doc-first topics of the v1 run would give 100 topics of 10 to 540 passages; this
+  rule keeps v4's pairings and gives 40 to 401 per topic.
+- **Order and held-out topics.** Rounds over the topics (v4's passages first inside a topic), so a run stopped early
+  has pairs of every topic. The 1,937 passages of 20 topics (drawn from T031–T100 with 30–200 passages,
+  `Random("tap-full:heldout")`) come last; they are for evaluation, not DPO. `eval_passages.json` holds 5 passages of
+  each, the pilots' evaluation passages first.
+- **Sharding.** `--shard K/N` gives machine K every N-th block of 100 passages (its own output directory).
+- **Size and time.** 12,022 passages at about 102 s each on the development Mac (Phi 57 s, Qwen on the CPU 44.5 s)
+  is about 340 h. The run is for pairs only; DPO on about 10,000 pairs is a separate step that is not prepared:
+  the trainer has `save_strategy='no'`, no resume, and on a Mac its memory grew from 17.6 to 39.5 GB over 72 steps.
+- **Machines.** Jacky's machine is a Mac (the user, 2026-11-24). For Google Colab, `scripts/run_colab.sh` runs a shard on
+  CUDA: it builds the inputs, sets a generation batch size (`GEN_BATCH`, default 4, left padding), runs `run_tap.sh` and
+  copies the output to Google Drive after every process (new `AFTER_EACH` hook in `run_tap.sh`), and a rerun copies the
+  earlier results back first. `scripts/check_score_devices.py` compares a machine's Qwen scores with the CPU's on a few
+  passages before a run trusts them, because MPS scores were wrong without any sign in the run. `run_tap.sh` no longer
+  needs macOS (`caffeinate` only where it exists).
+- *Verified:* `tests/test_full_inputs.py` (topic rules and reward questions, order, held-out topics, shards, digests,
+  refusals); the real build in 2.6 s with 12,022 passages; a mock run of 40 of the passages through `run_tap.sh` with
+  restarts (no question assignment for topic inputs now, guard extended in `run_tap.sh`); process start and resume on
+  all 12,022 passages take 1.8 s (mock). No real model ran on the new inputs. Colab: the wrapper ran a lost session and a resumed one with
+  mock models (a shard of 3,000 passages); the device check ran with the real Qwen on a CPU (10 cells, identical). Neither
+  ran on a GPU; the speed on one is unknown.
 
 ### Compatibility notes
 

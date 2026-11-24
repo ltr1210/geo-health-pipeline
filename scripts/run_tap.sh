@@ -10,8 +10,9 @@
 #
 # - MAX_BATCHES=N stops (exit 0) once N batches are finished, so the first batches of a run can feed a DPO pilot
 #   (scripts/run_dpo_pilot.sh) and the same command without it continues the run later. Default 0: run to the end.
-# - Question-first inputs (select_by_retrieval.py; selection.json has "question_first": true) keep their questions.
-#   Doc-first inputs (get_corpus.py tap) get theirs from the Qwen reranker the first time (assign_questions.py).
+# - Question-first inputs (select_by_retrieval.py; selection.json has "question_first": true) and topic-prompt inputs
+#   ("prompt_input": "topic"; topic_inputs.py, full_inputs.py) keep their questions. Doc-first inputs (get_corpus.py
+#   tap) get theirs from the Qwen reranker the first time (assign_questions.py).
 # - One caffeinate -i, held from start to end, keeps the Mac from idle sleep (no system setting is changed). With
 #   a caffeinate per process, the Mac idle-slept in the moment between two processes when nobody was using it.
 #   If the Mac sleeps anyway (lid closed), the job pauses and continues on wake.
@@ -22,6 +23,8 @@
 #   documents, and after scoring a batch (exit code 3), and the next one starts at once with fresh memory.
 #   STOP_AFTER=0 turns this off.
 # - Each process has its own timestamped log in $OUT/logs/; attempts.log lists them with their exit codes.
+# - AFTER_EACH: a command run after every process exit, before the next process starts (scripts/run_colab.sh copies
+#   the output to Google Drive with it). Its failure is logged and does not stop the run.
 set -u
 cd "$(dirname "$0")/.."
 CONFIG=${CONFIG:-configs/tap_score.json}
@@ -35,11 +38,13 @@ PY=${PY:-.venv/bin/python}
 finished_batches() { ls -d "$OUT"/batch_*/track1_summary.json 2>/dev/null | wc -l | tr -d ' '; }
 mkdir -p "$OUT/logs"
 export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
-caffeinate -i -w $$ &   # no idle sleep until this script exits, restarts included
+if command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w $$ &   # macOS: no idle sleep until this script exits, restarts included
+fi
 
 # Question assignment keeps its scores per topic (question_scores.jsonl), so a retry continues where it stopped.
 QFIRST=0
-grep -q '"question_first": true' "$DATA/selection.json" 2>/dev/null && QFIRST=1
+grep -q -E '"question_first": true|"prompt_input": "topic"' "$DATA/selection.json" 2>/dev/null && QFIRST=1
 for i in $(seq 1 3); do
   [ "$QFIRST" -eq 1 ] && break
   [ -f "$DATA/queries_bm25.jsonl" ] && break
@@ -66,6 +71,10 @@ while :; do
   "$PY" -m geo_pipeline.cli track1 --config "$CONFIG" --train-data "$DATA/train.jsonl" \
     --queries "$DATA/queries.jsonl" --out "$OUT" --batch-size "$BATCH" $STOP_ARGS > "$LOG" 2>&1
   code=$?
+  if [ -n "${AFTER_EACH:-}" ]; then
+    bash -c "$AFTER_EACH" >> "$OUT/logs/after_each.log" 2>&1 \
+      || echo "$(date '+%F %T') AFTER_EACH failed, see $OUT/logs/after_each.log" | tee -a "$OUT/logs/attempts.log"
+  fi
   if [ "$MAX_BATCHES" -gt 0 ] && [ "$(finished_batches)" -ge "$MAX_BATCHES" ]; then
     echo "$(date '+%F %T') $(finished_batches) batches finished (MAX_BATCHES=$MAX_BATCHES); stopping here, the same command without MAX_BATCHES continues" \
       | tee -a "$OUT/logs/attempts.log"

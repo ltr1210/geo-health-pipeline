@@ -144,9 +144,8 @@ python -I scripts/topic_effect.py --data data/tap/v4 --run outputs/tap-v4 --devi
 Phi and the reranker alternate inside each document, so `--step-a-phase` does not apply to this format (`--stop-after`
 restarts do). CHANGELOG.md, "TAP v4: title and lead questions", has the details. The DPO pilot of 2026-11-24
 (CHANGELOG, "DPO pilot on v4 pairs") found this format behind the v3 sentence and far behind a fixed template
-question, so the full run is on hold until the format changes. The full run to make meanwhile is the v3 sentence
-format on the v4 inputs, with DPO on `configs/dpo_topic.json` and the evaluation on `data/tap/v4/eval_passages.json`
-(PIPELINE_HANDOFF.md, "The full run to make now").
+question, so the full run is on hold until the format changes. The full run of 2026-11-24 is instead the v3 sentence
+format on every training passage (12,022), built by `scripts/full_inputs.py` (PIPELINE_HANDOFF.md, "The full run").
 
 **DPO pilot on the first batches.** `scripts/run_dpo_pilot.sh` runs step A for `MAX_BATCHES` batches of the real
 run (`run_tap.sh` stops after them and continues later without the variable), trains an adapter on their pairs
@@ -166,6 +165,8 @@ CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 TAP_OUT=outputs/tap-v4 BATCH
 
 - Question-first inputs (`selection.json` has `"question_first": true`) keep their questions. For doc-first
   inputs, the first run reassigns the questions with the reranker.
+- `AFTER_EACH` is a command run after every process; `scripts/run_colab.sh` runs a shard on a CUDA machine with it
+  (PIPELINE_HANDOFF.md, "The full run").
 - It keeps the Mac out of idle sleep with one `caffeinate -i` for the whole run, restarts included. A
   `caffeinate` per process let the Mac fall asleep between two processes. Closing the lid still sleeps the Mac.
 - It writes a timestamped log per attempt to `$OUT/logs/`.
@@ -249,9 +250,11 @@ scripts/select_by_retrieval.py  question-first Track 1 inputs from the hybrid fi
 scripts/retrieval_effect.py   first-stage ranks of every pair before and after the rewrite
 scripts/echo_baseline.py      v2 pairs against the question itself prepended (X2), retrieval and Qwen
 scripts/topic_inputs.py       topic-prompt Track 1 inputs (v3): topic, reward questions, held-out split
+scripts/full_inputs.py        Track 1 inputs of every training passage (the 2026-11-24 full run), shards, held-out topics
 scripts/topic_effect.py       v3 pairs on reward and held-out questions, against v2's chosen sentence
 data/corpus/, data/tap/, data/queries/   corpus v1, Track 1 inputs, questions and topic names
 data/dpo/v1/                  preference pairs of the doc-first TAP v1 run
+data/tap/full/reference.json  digests of the full-run inputs (built locally with scripts/full_inputs.py)
 data/archive/articles.jsonl   100 crawled type 2 diabetes articles (topic T023)
 Makefile                      test, track1 and archive targets
 ```

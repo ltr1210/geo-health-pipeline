@@ -133,48 +133,97 @@ from batch 3; `BATCH=50` must stay. The reranker options say `device: cpu`, whic
 of 2026-11-24 12:06) found the trained v4 edit at +0.57 against +1.25 for the v3 trained sentence and +2.29 for a
 fixed template question on the same passages.
 
-## The full run to make now (2026-11-24 afternoon): v3 sentences on the v4 inputs
+## The full run (2026-11-24): every training passage, v3 sentences
 
-Until a format built on the template finding exists, the full run is the **v3 sentence format** (`configs/tap_topic.json`:
-Phi is told the topic, writes one sentence for the start of the body), the best learned format measured so far, on
-the **v4 inputs** (`data/tap/v4`: the same 1,000 passages, five reward questions per topic, three intents held out in
-every topic), so that its pairs and both pilots are comparable page by page. The v3 config accepts the v4 inputs
-(checked with the mock backends). Four steps; every one resumes with the same command:
+The user chose all 12,022 training passages of the corpus (split "train") on 2026-11-24. The format is the v3 sentence
+format (`configs/tap_topic.json`: Phi is told only the topic and writes one sentence for the start of the body),
+because the v4 title and lead format lost to it in the pilot (CHANGELOG, "DPO pilot on v4 pairs"). An earlier plan on
+this page (1,000 passages, commands for CUDA, an evaluation on topics that were also trained on) was wrong and is
+replaced by this section; CHANGELOG lists what was wrong with it.
+
+**Inputs** are built locally from the corpus in Git (a few seconds, 52 MB in `work/`, not committed):
 
 ```bash
-# 1. Step A: 1,000 passages in 10 batches of 100. On a CUDA machine Phi and Qwen both run on the GPU and the process
-#    need not restart (STOP_AFTER=0). run_tap.sh runs offline by default; the first start needs the two models, so
-#    run it online (HF_HUB_OFFLINE=0) or download microsoft/Phi-3.5-mini-instruct and Qwen/Qwen3-Reranker-0.6B first.
-HF_HUB_OFFLINE=0 CONFIG=configs/tap_topic.json DATA=data/tap/v4 OUT=outputs/tap-v3-full BATCH=100 STOP_AFTER=0 bash scripts/run_tap.sh
-
-# 2. Training pairs: every batch, without the 100 evaluation passages (data/tap/v4/eval_passages.json: topics
-#    T031-T100, the passages both pilots were measured on).
-python -I - <<'EOF'
-import json, glob
-keep = set(json.load(open('data/tap/v4/eval_passages.json'))['doc_ids'])
-rows = [l for f in sorted(glob.glob('outputs/tap-v3-full/batch_*/preferences.jsonl')) for l in open(f) if l.strip()]
-train = [l for l in rows if json.loads(l)['source_doc_id'] not in keep]
-open('outputs/tap-v3-full/preferences_train.jsonl', 'w').writelines(train)
-print(len(rows), 'pairs,', len(train), 'for training')
-EOF
-
-# 3. DPO (configs/dpo_topic.json: LoRA r 8, lr 5e-5, beta 0.1, accumulation 4, 450 steps = about two epochs of 900
-#    pairs, bfloat16; on a T4 set "dtype": "float16"). The adapter lands in outputs/dpo-v3-full/adapter.
-python -I -m geo_pipeline.cli train --config configs/dpo_topic.json --preferences outputs/tap-v3-full/preferences_train.jsonl --out outputs/dpo-v3-full
-
-# 4. Evaluation on the 100 held-out passages: base vs trained vs the template question, each against the topic's ten
-#    questions. `score` needs work/corpus_all.jsonl (README: get_corpus.py export) for the first-stage ranks.
-python -I scripts/trained_effect.py generate --config configs/tap_topic.json --data data/tap/v4 --passages data/tap/v4/eval_passages.json --adapter outputs/dpo-v3-full/adapter --out outputs/dpo-v3-full/eval
-python -I scripts/trained_effect.py score --config configs/tap_topic.json --data data/tap/v4 --out outputs/dpo-v3-full/eval --device cuda
+.venv/bin/python -I scripts/full_inputs.py --out work/tap_full --expect data/tap/full/reference.json
 ```
 
-Expected on the development Mac: about 60 s per passage in step A (17 h for 1,000), 50 steps of DPO in 44 minutes;
-a GPU should be faster. The pilots' measurements of the same 100 passages (`outputs/dpo-v3-pilot/eval/topic_effect.jsonl`,
-`outputs/dpo-v4-pilot/eval/trained_effect.jsonl`) are on the development Mac: send back `outputs/dpo-v3-full/eval/
-trained_effect.jsonl`, or the adapter, for the side-by-side (`trained_effect.py score --compare`). On a Mac, keep
-`STOP_AFTER=25` (MPS memory) and expect Qwen on the CPU. The development Mac's `outputs/tap-v3` (the paused v3 run on
-the v3 inputs, 348 pairs scored on MPS) is not part of this. `data/tap/val` (95 passages, none of them in `data/tap/v4`)
-is a second, fully external evaluation set once `trained_effect.py` can take its inputs.
+`--expect` compares the build with the reference digests (order, topics, held-out topics, file hashes). What is in it:
+
+- Topics: the 1,000 v4 passages keep their v4 topic; 7,160 others that some question's first-stage top 200 contains
+  get the topic of one of those questions (seeded draw); 3,862 keep the topic of their title or URL. The reward
+  questions and the question split are v4's (`data/tap/v4/question_split.jsonl`).
+- Order: rounds over the topics with v4's passages first, so a run stopped early has pairs of every topic. The 1,937
+  passages of 20 held-out topics (`selection.json`: `heldout_topics`) come last; they are for evaluation, not for DPO.
+- `eval_passages.json`: 5 passages of each held-out topic, the pilots' evaluation passages first.
+
+**Run on several machines.** The passages are cut into shards (`--shard K/N` gives machine K every N-th block of 100
+passages; each shard is its own input directory and its own `OUT`). Jacky's machine is a Mac (confirmed 2026-11-24);
+the user has Google Colab. A suggested split is four shards, Jacky's Mac on 1/4 and Colab on 2/4, then whichever is free
+takes the next; one machine alone runs `1/1`. Shards keep the order of the whole run, so the passages
+of the 20 held-out topics come last inside each shard. Every shard resumes with the same command, and the pairs are the
+concatenation of every `OUT/batch_*/preferences.jsonl` of all machines. `BATCH=100` must not change during a run.
+
+*Mac (Jacky; Apple Silicon: Phi on MPS, Qwen on the CPU, a fresh process every 25 passages because MPS memory grows):*
+
+```bash
+.venv/bin/python -I scripts/full_inputs.py --out work/tap_full_1of4 --shard 1/4 --expect data/tap/full/reference.json
+HF_HUB_OFFLINE=0 CONFIG=configs/tap_topic.json DATA=work/tap_full_1of4 OUT=outputs/tap-full-1of4 BATCH=100 STOP_AFTER=25 bash scripts/run_tap.sh
+```
+
+Use `HF_HUB_OFFLINE=0` only on the first start: it downloads `microsoft/Phi-3.5-mini-instruct` (7.6 GB) and
+`Qwen/Qwen3-Reranker-0.6B` (1.2 GB). Later starts leave it out, so a network outage cannot fail the restarts. Progress:
+`.venv/bin/python -I scripts/tap_status.py outputs/tap-full-1of4`. A Mac alone may take all passages: build the inputs
+without `--shard` (into `work/tap_full`) and use that directory.
+
+*Colab (CUDA; the user):* the repository is private and Colab cannot read it, so make the code package on the Mac and
+upload `geo-health.zip` to the top of Google Drive:
+
+```bash
+git fetch origin && git archive --format=zip -o ~/Downloads/geo-health.zip origin/main
+```
+
+In a new Colab notebook choose Runtime > Change runtime type > T4 GPU (or a better one), then run these cells. Free
+notebooks run for at most 12 hours depending on availability and usage (Google Colab FAQ) and everything outside Drive
+is lost when the runtime ends, so the run copies its output to Drive after every process and continues from it when the
+same cells run again (`SHARD` unchanged):
+
+```
+from google.colab import drive; drive.mount('/content/drive')
+!nvidia-smi -L
+!mkdir -p /content/geo && unzip -q -o /content/drive/MyDrive/geo-health.zip -d /content/geo
+%cd /content/geo
+!pip install -q -e '.[models]'
+```
+
+```
+# first session only: compare the CUDA scores with the CPU before trusting them (MPS was wrong by several log-odds)
+!python3 -I scripts/full_inputs.py --out work/tap_full_2of4 --shard 2/4 --expect data/tap/full/reference.json
+!HF_HUB_OFFLINE=0 python3 -I scripts/check_score_devices.py --data work/tap_full_2of4 --a cpu --b cuda --n 5
+```
+
+```
+# every session: the run itself; the check above must have said "cuda agrees with cpu"
+!SHARD=2/4 bash scripts/run_colab.sh
+```
+
+`GEN_BATCH` (default 4) sentences are generated together on the GPU; on an out-of-memory error set `GEN_BATCH=1` and a
+new `DRIVE_DIR` (a different batch size is a different run setting, which the run refuses to continue). Progress:
+`!python3 -I scripts/tap_status.py /content/out_2of4`. The output is in Drive under `geo-full/out_2of4` (`DRIVE_DIR`
+changes the folder). Speed on a T4 has not been measured; the Mac took about 102 s per passage (Phi 57 s, Qwen on the CPU
+44.5 s), so 3,000 passages are about 85 hours there. A run of this size does not need to be one session. Nothing of the
+Colab path ran on a GPU yet: the shard, restore and sync logic ran with the mock models, the device check with the real
+Qwen on a CPU.
+
+**After the generation** (not prepared for this size):
+
+- Training pairs: the concatenated pairs without those of the held-out topics (a pair's topic comes from `queries.jsonl`
+  through its `source_doc_id`).
+- DPO: about 10,000 pairs at accumulation 4 are about 5,000 steps for two epochs. `LoraDPOTrainer` neither saves
+  checkpoints nor resumes, and on the Mac its memory grew from 17.6 to 39.5 GB over 72 steps (the v3 pilot), so a Mac
+  needs a resumable trainer first. `configs/dpo_topic.json` has 450 steps, for 900 pairs.
+- Evaluation: `scripts/trained_effect.py generate` and `score` on `work/tap_full/eval_passages.json` with
+  `--data work/tap_full` (score needs `work/corpus_all.jsonl` and, on a Mac, `--device cpu`). Those topics are not in
+  the training pairs, unlike the 100 pilot passages of the earlier plan.
 
 ## Outputs consumed by the metrics teammate
 
