@@ -16,6 +16,8 @@
 
 BM25 闸门只保证"不比原文差"，不是目标；它便宜（`BM25Index` 内存重排），默认开，配置项可关。
 
+**2026-11-24 起的 TAP v4（`edit_format: title_lead`，`skills_title_lead.yaml`）放开了两条锁定：标题可以改成一个关于主题的问题，文首一行是第二个问题加一句原文支持的答案。两个问题由 Phi 看主题、意图表和原文自己列出，再由重排器打分选出；第二段仍用本文的 11 条技能写答案句（问题当 query）。细节见 CHANGELOG "TAP v4: title and lead questions"。`sentence` 格式（v1–v3）不变。**
+
 ## 1. 底座系统提示（所有技能候选、DPO、Track 2 共用）
 
 替换 `phi_rewriter.py` 里的 `system_prompt('start')`。和 v1 草稿的区别：删掉了 "no quotes"，否则 G5 被压制；位置词固定为 beginning。

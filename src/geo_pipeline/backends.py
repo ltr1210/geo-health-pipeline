@@ -44,29 +44,45 @@ def tokens(text: str) -> set[str]:
 class MockRewriter:
     has_adapter = False
 
-    def __init__(self, insert_position: str = 'end', prompt_input: str = 'query'):
+    def __init__(self, insert_position: str = 'end', prompt_input: str = 'query', edit_format: str = 'sentence'):
         if insert_position not in INSERT_POSITIONS:
             raise ValueError(f'insert_position must be one of {INSERT_POSITIONS}')
         check_prompt_input(prompt_input, insert_position)
+        check_edit_format(edit_format, insert_position, prompt_input)
         self.insert_position = insert_position
         self.prompt_input = prompt_input
-        self.metadata = {'backend': 'mock', 'insert_position': insert_position, 'prompt_input': prompt_input}
+        self.edit_format = edit_format
+        self.metadata = {'backend': 'mock', 'insert_position': insert_position, 'prompt_input': prompt_input,
+                         'edit_format': edit_format}
 
     def adapter_disabled(self):
         return contextlib.nullcontext()
 
     def rewrite(self, doc: Document, query: str, strategy: str | None = None) -> Document:
+        if self.edit_format == 'title_lead':   # the topic as a title question and a lead question with its answer
+            lead = f'How is {query} managed? This general section addresses: {query}.'
+            return Document(doc.doc_id, f'What is {query}?', insert_sentence(doc.text, lead, 'start'), dict(doc.metadata))
         # One inserted sentence per call, as in the proposed Track 1 design.
         label = strategy.replace('_', ' ') if strategy else 'general'
         sentence = f"This {label} section addresses: {query}"
         return Document(doc.doc_id, doc.title, insert_sentence(doc.text, sentence, self.insert_position), dict(doc.metadata))
 
-    def generate_sentence(self, doc: Document, query: str, instruction: str, system: str) -> str:
+    def generate_questions(self, doc: Document, topic: str, intents, count: int, max_new_tokens=None, system=None) -> str:
+        """Title_lead stage 1, offline: one 'intent: question' line per intent, each tying the topic to two words
+        from a different place in the source, so a term-overlap reranker tells them apart."""
+        words = [w.strip('.,;:!?()"\'') for w in doc.text.split()]
+        lines = []
+        for i, intent in enumerate(list(intents)[:count]):
+            picked = ' '.join(w for w in words[2 * i:2 * i + 2] if w) or 'this'
+            lines.append(f"{intent.split(':', 1)[0].strip()}: What does {topic} have to do with {picked}?")
+        return '\n'.join(lines)
+
+    def generate_sentence(self, doc: Document, query: str, instruction: str, system: str, prompt_input=None) -> str:
         """Step A candidate: the query restated with the source's first words (deterministic, offline)."""
         opening = ' '.join(doc.text.split()[:12]).rstrip('.,;:')
         return f"{query.rstrip('?. ')}: {opening}."
 
-    def generate_sentences(self, doc: Document, query: str, specs) -> list[str]:
+    def generate_sentences(self, doc: Document, query: str, specs, prompt_input=None) -> list[str]:
         return [self.generate_sentence(doc, query, instruction, system) for instruction, system in specs]
 
 class MockReranker:
@@ -141,7 +157,7 @@ class LazyReranker:
         return self.load().score_many(query, docs)
 
 
-from .phi_rewriter import Phi35Rewriter, check_prompt_input  # noqa: E402 (check_prompt_input: MockRewriter)
+from .phi_rewriter import Phi35Rewriter, check_edit_format, check_prompt_input  # noqa: E402 (checks: MockRewriter)
 
 from .llama_generator import LlamaAnswerGenerator
 
@@ -164,15 +180,18 @@ def build_backends(config: dict, lazy_reranker: bool = False) -> tuple[Rewriter,
             raise ValueError(f'Unsupported {role} backend: {name!r}. Currently implemented: {", ".join(IMPLEMENTED[role])}')
     position = config.get('insert_position', 'end')
     prompt_input = config.get('prompt_input', 'query')
+    edit_format = config.get('edit_format', 'sentence')
     if chosen['rewriter'] == 'phi':
         options = dict(config.get('rewriter_options', {}))
         if options.setdefault('insert_position', position) != position:
             raise ValueError('rewriter_options.insert_position conflicts with insert_position')
         if options.setdefault('prompt_input', prompt_input) != prompt_input:
             raise ValueError('rewriter_options.prompt_input conflicts with prompt_input')
+        if options.setdefault('edit_format', edit_format) != edit_format:
+            raise ValueError('rewriter_options.edit_format conflicts with edit_format')
         rewriter = Phi35Rewriter(**options)
     else:
-        rewriter = MockRewriter(position, prompt_input)
+        rewriter = MockRewriter(position, prompt_input, edit_format)
     if lazy_reranker and chosen['reranker'] == 'qwen':
         from .qwen_reranker import QwenReranker
         options = dict(config.get('reranker_options', {}))

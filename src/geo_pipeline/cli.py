@@ -16,11 +16,12 @@ from .inputs import load_cases, load_queries, load_query_rows, validate_splits
 from .hybrid_retrieval import build_index, make_encoder
 from .retrieval import BM25Index
 from .io import append_jsonl, keep_rows, load_documents, read_jsonl, save_json, write_json_atomic
-from .phi_rewriter import PROMPT_INPUTS
+from .phi_rewriter import EDIT_FORMATS, PROMPT_INPUTS
 from .textutils import INSERT_POSITIONS, to_passage
 from .strategies import STRATEGIES
 from .track1 import generate_preferences
-from .track1_step_a import generate_step_a_pairs, summarize as summarize_step_a, write_sentences
+from .track1_step_a import (generate_step_a_pairs, generate_title_lead_pairs, summarize as summarize_step_a,
+                            write_sentences)
 from .track2 import ScoreCache
 
 # Settings that change what each stage produces. Resuming requires them (and the inputs) to be unchanged.
@@ -164,6 +165,17 @@ def main(argv=None) -> None:
         parser.error(f"prompt_input must be one of {PROMPT_INPUTS}")
     if prompt_input == 'topic' and cfg.get('insert_position', 'end') != 'start':
         parser.error('prompt_input "topic" needs insert_position "start"')
+    edit_format = cfg.get('edit_format', 'sentence')
+    if edit_format not in EDIT_FORMATS:
+        parser.error(f'edit_format must be one of {EDIT_FORMATS}')
+    if edit_format == 'title_lead':
+        if prompt_input != 'topic':
+            parser.error('edit_format "title_lead" needs prompt_input "topic" (Phi is told the topic and lists the questions)')
+        if args.command in ('track1', 'all') and not cfg.get('skills'):
+            parser.error('edit_format "title_lead" is a step A format: the config needs a skills file with edit_format title_lead')
+        if args.step_a_phase:
+            parser.error('edit_format "title_lead" has no separate phases: Phi and the reranker alternate inside each '
+                         'document (the reranker scores the questions before Phi writes the lead)')
     passage_words = cfg.get('passage_words')
     if passage_words is not None and (type(passage_words) is not int or passage_words < 1):
         parser.error("passage_words must be a positive integer or null")
@@ -323,6 +335,10 @@ def _step_a_inputs(cfg, args, parser, train_docs, passage_words) -> dict:
     if skillset.prompt_input != prompt_input:
         parser.error(f'{skills_path} has {skillset.prompt_input} prompts but the config sets prompt_input '
                      f'{prompt_input!r}; use the matching skill file or prompt_input')
+    edit_format = cfg.get('edit_format', 'sentence')
+    if skillset.edit_format != edit_format:
+        parser.error(f'{skills_path} makes {skillset.edit_format} edits but the config sets edit_format '
+                     f'{edit_format!r}; use the matching skill file or edit_format')
     topics_path = _repo_path(cfg.get('topics_file', 'data/queries/topics.json'))
     topics = {t['topic_id']: tuple([t['name']] + list(t.get('aliases', [])))
               for t in json.loads(topics_path.read_text(encoding='utf-8'))}
@@ -344,7 +360,11 @@ def _step_a_inputs(cfg, args, parser, train_docs, passage_words) -> dict:
                    'bm25_corpus': corpus_digest}
     info = {'skills': str(skills_path), 'skills_version': skillset.version, 'skills_digest': skillset.digest,
             'topics_file': str(topics_path), 'bm25_corpus': str(corpus_path) if corpus_path else None,
-            'bm25_corpus_sha1': corpus_digest, 'nli_options': nli_options, 'prompt_input': prompt_input}
+            'bm25_corpus_sha1': corpus_digest, 'nli_options': nli_options, 'prompt_input': prompt_input,
+            'edit_format': skillset.edit_format}
+    if skillset.questions is not None:
+        info['questions'] = {'count': skillset.questions.count, 'intents': list(skillset.questions.names),
+                             'max_new_tokens': skillset.questions.max_new_tokens}
     if prompt_input == 'topic':
         problems = [p for p in (_topic_row_problem(d, query_rows[d]) for d in sorted(query_rows)) if p]
         if problems:
@@ -446,6 +466,8 @@ def _settings(cfg, keys) -> dict:
     settings = {k: cfg.get(k) for k in keys}
     if cfg.get('prompt_input', 'query') != 'query':   # added after TAP v2: earlier runs keep their fingerprints
         settings['prompt_input'] = cfg['prompt_input']
+    if cfg.get('edit_format', 'sentence') != 'sentence':   # added with TAP v4, likewise
+        settings['edit_format'] = cfg['edit_format']
     return settings
 
 
@@ -545,7 +567,29 @@ def _track1(cfg, out, train_docs, queries, rewriter, reranker, run_config, plan,
                      [{'doc_id': source.doc_id, 'pairs': len(pairs), 'finished_at': _now(), **(decision or {})}],
                      durable=True)
 
-    if step_a:
+    if step_a and step_a['skills'].edit_format == 'title_lead':
+        # Phi and the reranker alternate inside each document, so there are no phases; --stop-after counts the
+        # documents finished in this process, and the same command continues after the restart.
+        query_rows = {d.doc_id: step_a['query_rows'][d.doc_id] for d in train_docs}
+        todo = [d for d in train_docs if d.doc_id not in done]
+        left = step_a.get('stop_after')
+        if todo and left is not None and left < 1:
+            raise StopForRestart(f"step A finished {step_a['stop_after_initial']} documents in this process")
+        if todo:
+            now = todo if left is None else todo[:left]
+            if hasattr(rewriter, 'ensure_loaded'):
+                rewriter.ensure_loaded()
+            print(f'Step A (title and lead questions): {len(now)} of {len(todo)} documents', flush=True)
+            generate_title_lead_pairs(now, query_rows, rewriter, reranker, step_a['skills'], topics=step_a['topics'],
+                                      min_score_gap=cfg['min_score_gap'],
+                                      score_type=_metadata(reranker).get('score_type', ''), skip_ids=done,
+                                      on_document=persist, progress=True)
+            if left is not None:
+                step_a['stop_after'] = left - len(now)
+                if len(now) < len(todo):
+                    raise StopForRestart(f"step A finished {step_a['stop_after_initial']} documents in this process")
+        free_memory()
+    elif step_a:
         query_rows = {d.doc_id: step_a['query_rows'][d.doc_id] for d in train_docs}
         sentences_path = out / 'track1_sentences.jsonl'
         written = {r['doc_id'] for r in read_jsonl(sentences_path)} if sentences_path.exists() else set()

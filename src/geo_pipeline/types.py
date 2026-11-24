@@ -38,6 +38,12 @@ class PreferencePair:
     prompt_input: str = "query"
     topic: str = ""
     reward_query_ids: tuple[str, ...] = ()
+    # edit_format "title_lead" (TAP v4): chosen and rejected above are the body (lead line + start_text) and
+    # source_title the original title; the two versions' titles and the question both lead lines answer are here.
+    edit_format: str = "sentence"
+    chosen_title: str = ""
+    rejected_title: str = ""
+    lead_question: str = ""
 
 @dataclass(frozen=True)
 class RankedDocument:

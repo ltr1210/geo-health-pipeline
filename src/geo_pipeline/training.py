@@ -6,7 +6,8 @@ import re
 from .devices import check_device_name, free_memory, load_causal_lm, mps_bf16_usable, resolve_device
 from .textutils import extract_inserted
 from .types import Document
-from .phi_rewriter import rewrite_messages, validate_sentence
+from .phi_rewriter import (EDIT_FORMATS, parse_title_lead, render_title_lead, rewrite_messages, title_lead_messages,
+                           validate_sentence)
 
 
 def pair_prompt_input(pair: dict) -> tuple[str, str]:
@@ -23,15 +24,27 @@ def pair_prompt_input(pair: dict) -> tuple[str, str]:
     return prompt_input, subject
 
 
+def pair_edit_format(pair: dict) -> str:
+    """'sentence' (one inserted sentence, the default) or 'title_lead' (title question + lead line, TAP v4)."""
+    edit_format = pair.get('edit_format') or 'sentence'
+    if edit_format not in EDIT_FORMATS:
+        raise ValueError(f'Unknown edit_format {edit_format!r} in a preference pair')
+    if edit_format == 'title_lead' and (pair.get('prompt_input') or 'query') != 'topic':
+        raise ValueError('A title_lead pair is a topic pair (prompt_input "topic")')
+    return edit_format
+
+
 def preference_rows(path, tokenizer, min_score_gap=0.001):
     """Turn Track 1 pairs into prompt/chosen/rejected rows. The prompt is the neutral rewrite prompt for the
     pair's insertion position, with the pair's query or, for topic pairs, only its topic; completions are only the
-    inserted sentences. A file must not mix query and topic pairs (Track 2 rewrites with one kind of prompt)."""
+    inserted sentences. For title_lead pairs the prompt is the title_lead prompt (topic) and each completion is the
+    two lines 'Title: ...' and 'Lead: ...' rebuilt from the pair's titles and lead lines. A file must not mix query
+    and topic pairs, nor edit formats (Track 2 rewrites with one kind of prompt)."""
     if not math.isfinite(min_score_gap) or min_score_gap < 0:
         raise ValueError('min_score_gap must be finite and nonnegative')
     rows = []
     skipped = 0
-    kinds = set()
+    kinds, formats = set(), set()
     for line in Path(path).read_text(encoding='utf-8').split('\n'):  # not splitlines(): see io.read_jsonl
         if not line.strip():
             continue
@@ -40,6 +53,10 @@ def preference_rows(path, tokenizer, min_score_gap=0.001):
         kinds.add(prompt_input)
         if len(kinds) > 1:
             raise ValueError('The preference file mixes query and topic pairs; train on one kind')
+        edit_format = pair_edit_format(pair)
+        formats.add(edit_format)
+        if len(formats) > 1:
+            raise ValueError('The preference file mixes sentence and title_lead pairs; train on one kind')
         chosen_score, rejected_score = pair['chosen_score'], pair['rejected_score']
         if not all(math.isfinite(s) for s in (chosen_score, rejected_score)):
             raise ValueError('Preference scores must be finite')
@@ -54,17 +71,31 @@ def preference_rows(path, tokenizer, min_score_gap=0.001):
             raise ValueError('DPO pairs must preserve the starting text and insert one sentence') from exc
         if chosen_position != rejected_position:
             raise ValueError('Chosen and rejected sentences were inserted at different positions')
-        # The chosen sentence must be one valid sentence. The rejected one may be the flawed candidate step A
-        # prefers to reject (two sentences, a leading quote), so it only has to be non-empty.
-        chosen, rejected = validate_sentence(chosen), rejected.strip()
-        if not rejected:
-            skipped += 1
-            continue
         doc = Document(pair['source_doc_id'], pair.get('source_title', ''), pair['start_text'],
                        {'date': pair['source_date']} if pair.get('source_date') else {})
-        prompt = tokenizer.apply_chat_template(rewrite_messages(doc, subject, None, chosen_position,
-                                                                prompt_input=prompt_input),
-                                               tokenize=False, add_generation_prompt=True)
+        if edit_format == 'title_lead':
+            if chosen_position != 'start':
+                raise ValueError('title_lead pairs insert the lead line at the start')
+            titles = pair.get('chosen_title') or '', pair.get('rejected_title') or ''
+            if not all(t.strip() for t in titles):
+                raise ValueError('A title_lead pair needs chosen_title and rejected_title')
+            # The chosen completion must parse as Track 2 will parse it; the rejected one only has to be non-empty
+            # (its sentence may be the flawed candidate step A rejected, as with sentence pairs).
+            chosen = render_title_lead(*parse_title_lead(render_title_lead(titles[0], chosen)))
+            rejected = render_title_lead(titles[1], rejected, strict=False) if rejected.strip() else ''
+            if not rejected or chosen == rejected:
+                skipped += 1
+                continue
+            messages = title_lead_messages(doc, subject)
+        else:
+            # The chosen sentence must be one valid sentence. The rejected one may be the flawed candidate step A
+            # prefers to reject (two sentences, a leading quote), so it only has to be non-empty.
+            chosen, rejected = validate_sentence(chosen), rejected.strip()
+            if not rejected:
+                skipped += 1
+                continue
+            messages = rewrite_messages(doc, subject, None, chosen_position, prompt_input=prompt_input)
+        prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         rows.append({'prompt': prompt, 'chosen': chosen, 'rejected': rejected})
     if not rows:
         raise ValueError('No usable preference pairs remain; training was not started')
@@ -77,6 +108,14 @@ def prompt_input_of(path) -> str:
         if line.strip():
             return pair_prompt_input(json.loads(line))[0]
     return 'query'
+
+
+def edit_format_of(path) -> str:
+    """The edit_format of a preference file (preference_rows refuses a file that mixes them)."""
+    for line in Path(path).read_text(encoding='utf-8').split('\n'):
+        if line.strip():
+            return pair_edit_format(json.loads(line))
+    return 'sentence'
 
 
 def drop_overlong(rows, tokenizer, max_prompt_length, max_length):
@@ -135,9 +174,14 @@ class LoraDPOTrainer:
                  max_length=2048, max_prompt_length=1536, learning_rate=5e-5,
                  beta=0.1, lora_r=8, lora_alpha=16, min_score_gap=0.001, seed=42,
                  lora_target_modules='auto', lora_dropout=0.0, gradient_checkpointing=False,
-                 per_device_train_batch_size=1, gradient_accumulation_steps=1):
+                 per_device_train_batch_size=1, gradient_accumulation_steps=1, attn_implementation=None):
+        """attn_implementation None means eager attention on Apple MPS and the transformers default elsewhere. DPO
+        scores chosen and rejected as one padded batch; on MPS (torch 2.7.1, bfloat16) SDPA changed a sequence's
+        log-probability by up to 1.4 when it was padded, and eager attention did not (CHANGELOG, DPO pilot)."""
         if type(max_steps) is not int or max_steps < 1:
             raise ValueError('max_steps must be positive')
+        if attn_implementation not in (None, 'eager', 'sdpa'):
+            raise ValueError('attn_implementation must be eager, sdpa or null')
         if not 0 < max_prompt_length < max_length:
             raise ValueError('Require 0 < max_prompt_length < max_length')
         if dtype not in ('float32', 'float16', 'bfloat16'):
@@ -174,7 +218,9 @@ class LoraDPOTrainer:
         rows, overlong = drop_overlong(rows, tokenizer, cfg['max_prompt_length'], cfg['max_length'])
         if overlong:
             print(f'Training: {overlong} preference pairs exceed the token budgets and were excluded', flush=True)
-        model = load_causal_lm(cfg['model_name'], device, cfg['dtype'], direct=False, **options)
+        attention = cfg['attn_implementation'] or ('eager' if device == 'mps' else None)
+        model = load_causal_lm(cfg['model_name'], device, cfg['dtype'], direct=False,
+                               **({**options, 'attn_implementation': attention} if attention else options))
         model.config.use_cache = False
         targets = resolve_lora_targets(model, cfg['lora_target_modules'])
         args = DPOConfig(output_dir=str(output), max_steps=cfg['max_steps'],
@@ -196,7 +242,10 @@ class LoraDPOTrainer:
         trainer.save_model(str(output))
         tokenizer.save_pretrained(output)
         manifest = {'settings': cfg, 'resolved_device': device, 'lora_target_modules': targets,
+                    'attn_implementation': getattr(model.config, '_attn_implementation', None) or attention,
+                    'log_history': trainer.state.log_history,
                     'preference_path': str(preference_path), 'prompt_input': prompt_input_of(preference_path),
+                    'edit_format': edit_format_of(preference_path),
                     'used_pairs': len(rows), 'skipped_pairs': skipped, 'overlong_pairs': overlong,
                     'base_revision': getattr(model.config, '_commit_hash', None),
                     'global_step': trainer.state.global_step, 'metrics': dict(result.metrics)}

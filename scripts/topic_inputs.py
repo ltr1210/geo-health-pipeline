@@ -14,6 +14,10 @@
 - queries.jsonl rows: doc_id, topic_id, topic, reward_queries [{query_id, query}], and drawn_for {query_id, split}:
   the question the passage was drawn for, kept as an id for analysis only (the run reads no field of it).
 - question_split.jsonl lists every question with its split; selection.json records the rule, counts and digests.
+- --heldout-intents (TAP v4, e.g. random:3): the questions of those intents are held out in every topic, so the
+  held-out set also tests question types that were never scored anywhere (question_split.jsonl: heldout_intent).
+
+  python -I scripts/topic_inputs.py --source data/tap/v2 --out data/tap/v4 --seed tap-v4 --heldout-intents random:3
 """
 from __future__ import annotations
 
@@ -34,21 +38,45 @@ def sha1(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()
 
 
-def split_questions(questions: list[dict], reward: int, seed: str) -> dict[str, str]:
-    """query_id -> 'reward' or 'heldout': per topic, `reward` questions drawn with Random(f'{seed}:{topic_id}')."""
+def resolve_heldout_intents(spec: str | None, questions: list[dict], seed: str) -> list[str]:
+    """--heldout-intents: a comma-separated list of intent names, or 'random:N' for N intents drawn with
+    Random(f'{seed}:intents') from the bank's intents, so nobody picks them by hand."""
+    if not spec:
+        return []
+    intents = sorted({q.get('intent', '') for q in questions} - {''})
+    if spec.startswith('random:'):
+        n = int(spec.split(':', 1)[1])
+        if not 0 < n < len(intents):
+            raise SystemExit(f'random:{n} must leave at least one intent to score (the bank has {len(intents)})')
+        return sorted(random.Random(f'{seed}:intents').sample(intents, n))
+    held = [s.strip() for s in spec.split(',') if s.strip()]
+    unknown = sorted(set(held) - set(intents))
+    if unknown or not held or len(held) >= len(intents):
+        raise SystemExit(f'--heldout-intents must name intents of the bank ({intents}) and leave some to score; got {held}')
+    return sorted(set(held))
+
+
+def split_questions(questions: list[dict], reward: int, seed: str, heldout_intents=()) -> dict[str, str]:
+    """query_id -> 'reward' or 'heldout': per topic, `reward` questions drawn with Random(f'{seed}:{topic_id}') from
+    the questions whose intent is not in `heldout_intents`; questions of those intents are held out in every topic
+    (TAP v4), so transfer to question types nobody optimised for can be measured."""
+    held = set(heldout_intents)
     by_topic = collections.defaultdict(list)
     for q in questions:
-        by_topic[q['topic_id']].append(q['query_id'])
+        by_topic[q['topic_id']].append(q)
     split = {}
-    for topic_id, ids in sorted(by_topic.items()):
-        if len(ids) <= reward:
-            raise SystemExit(f'{topic_id} has {len(ids)} questions; --reward {reward} would hold none out')
-        chosen = set(random.Random(f'{seed}:{topic_id}').sample(sorted(ids), reward))
-        split.update({i: 'reward' if i in chosen else 'heldout' for i in ids})
+    for topic_id, qs in sorted(by_topic.items()):
+        pool = sorted(q['query_id'] for q in qs if q.get('intent') not in held)
+        if len(pool) <= reward:
+            raise SystemExit(f'{topic_id} has {len(pool)} questions outside the held-out intents; --reward {reward} '
+                             'would hold none of them out')
+        chosen = set(random.Random(f'{seed}:{topic_id}').sample(pool, reward))
+        split.update({q['query_id']: 'reward' if q['query_id'] in chosen else 'heldout' for q in qs})
     return split
 
 
-def build(source: Path, out: Path, questions_path: Path, topics_path: Path, reward: int, seed: str) -> dict:
+def build(source: Path, out: Path, questions_path: Path, topics_path: Path, reward: int, seed: str,
+          heldout_intents: str | None = None) -> dict:
     selection = json.loads((source / 'selection.json').read_text(encoding='utf-8'))
     if not selection.get('question_first'):
         raise SystemExit(f'{source} is not a question-first input set (selection.json)')
@@ -56,7 +84,8 @@ def build(source: Path, out: Path, questions_path: Path, topics_path: Path, rewa
     questions = read_jsonl(questions_path)
     names = {t['topic_id']: t['name'] for t in json.loads(topics_path.read_text(encoding='utf-8'))}
     known = {q['query_id']: q for q in questions}
-    split = split_questions(questions, reward, seed)
+    held = resolve_heldout_intents(heldout_intents, questions, seed)
+    split = split_questions(questions, reward, seed, held)
     reward_of = collections.defaultdict(list)
     for q in questions:   # file order (Q01..Q10) within each topic
         if split[q['query_id']] == 'reward':
@@ -80,15 +109,20 @@ def build(source: Path, out: Path, questions_path: Path, topics_path: Path, rewa
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
     with open(out / 'question_split.jsonl', 'w', encoding='utf-8') as f:
         for q in questions:
-            f.write(json.dumps({'query_id': q['query_id'], 'topic_id': q['topic_id'], 'intent': q['intent'],
-                                'split': split[q['query_id']]}) + '\n')
+            row = {'query_id': q['query_id'], 'topic_id': q['topic_id'], 'intent': q['intent'], 'split': split[q['query_id']]}
+            if held:
+                row['heldout_intent'] = q['intent'] in held
+            f.write(json.dumps(row) + '\n')
     intents = collections.Counter(known[i]['intent'] for i, s in split.items() if s == 'reward')
     info = {
         'corpus': out.name, 'question_first': True, 'prompt_input': 'topic',
         'rule': (f'the passages of {source} with their question\'s topic; Phi is told only the topic name; each '
                  f'topic\'s questions split per topic with Random("{seed}:<topic_id>") into {reward} reward '
                  'questions (candidates are scored by their mean Qwen log-odds) and the rest held out (not in '
-                 'queries.jsonl, for measuring transfer)'),
+                 'queries.jsonl, for measuring transfer)'
+                 + (f'; the questions of the intents {held} are held out in every topic' if held else '')),
+        'heldout_intents': held,
+        'heldout_by_intent': sum(known[i]['intent'] in held for i in split) if held else 0,
         'source': str(source), 'source_selection_sha1': sha1(source / 'selection.json'),
         'train_sha1': sha1(out / 'train.jsonl'), 'questions_file': str(questions_path),
         'questions_sha1': sha1(questions_path), 'topics_file': str(topics_path), 'topics_sha1': sha1(topics_path),
@@ -112,12 +146,15 @@ def main(argv=None) -> None:
     ap.add_argument('--topics', default='data/queries/topics.json')
     ap.add_argument('--reward', type=int, default=5, help='reward questions per topic (the rest are held out)')
     ap.add_argument('--seed', default='tap-v3')
+    ap.add_argument('--heldout-intents', default=None,
+                    help='intents held out in every topic: a comma-separated list of names, or random:N (TAP v4)')
     args = ap.parse_args(argv)
     if args.reward < 1:
         ap.error('--reward must be at least 1')
-    info = build(Path(args.source), Path(args.out), Path(args.questions), Path(args.topics), args.reward, args.seed)
-    print(json.dumps({k: info[k] for k in ('documents', 'topics', 'questions', 'drawn_for_split', 'reward_intents')},
-                     indent=1))
+    info = build(Path(args.source), Path(args.out), Path(args.questions), Path(args.topics), args.reward, args.seed,
+                 args.heldout_intents)
+    print(json.dumps({k: info[k] for k in ('documents', 'topics', 'questions', 'drawn_for_split', 'reward_intents',
+                                           'heldout_intents', 'heldout_by_intent')}, indent=1))
 
 
 if __name__ == '__main__':

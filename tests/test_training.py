@@ -54,6 +54,9 @@ class TestTraining(unittest.TestCase):
             LoraDPOTrainer(max_steps=0)
         with self.assertRaises(ValueError):
             LoraDPOTrainer(max_length=100, max_prompt_length=100)
+        with self.assertRaises(ValueError):
+            LoraDPOTrainer(attn_implementation='flash')
+        self.assertIsNone(LoraDPOTrainer().options['attn_implementation'])   # eager on MPS, chosen in train()
 
 
 class TestInsertPositions(unittest.TestCase):

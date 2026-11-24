@@ -23,7 +23,10 @@ import sys
 import time
 from pathlib import Path
 
-VERSIONS = ('original', 'chosen', 'rejected', 'v2_chosen')
+# 'template' (TAP v4 control): the same fixed question about the topic as title and lead, no model. A trained
+# rewriter has to beat it, or writing questions per page was not worth learning.
+VERSIONS = ('original', 'chosen', 'rejected', 'template', 'v2_chosen')
+TEMPLATE = 'What should I know about {topic}?'
 
 
 def read_jsonl(path) -> list[dict]:
@@ -39,10 +42,12 @@ def pairs_of(run: str) -> dict[str, dict]:
 
 
 def versions(src, pair: dict, v2_pair: dict | None):
-    """The texts to measure, each checked to be the indexed passage plus one inserted sentence."""
-    from geo_pipeline.textutils import extract_inserted
+    """The texts to measure, each checked to be the indexed passage plus one inserted line. A title_lead pair's
+    versions carry its titles (chosen_title, rejected_title); the template version exists when the pair has a topic."""
+    from geo_pipeline.textutils import extract_inserted, insert_sentence
     from geo_pipeline.types import Document
     out = {'original': src}
+    title_lead = (pair.get('edit_format') or 'sentence') == 'title_lead'
     for name, p, key in (('chosen', pair, 'chosen'), ('rejected', pair, 'rejected'), ('v2_chosen', v2_pair, 'chosen')):
         if p is None:
             continue
@@ -52,7 +57,11 @@ def versions(src, pair: dict, v2_pair: dict | None):
             extract_inserted(src.text, p[key], p.get('insert_position'))
         except ValueError:
             raise SystemExit(f'{src.doc_id}: the {name} text is not the indexed passage plus one sentence') from None
-        out[name] = Document(src.doc_id, src.title, p[key], src.metadata)
+        title = (p.get(f'{key}_title') or src.title) if title_lead and p is pair else src.title
+        out[name] = Document(src.doc_id, title, p[key], src.metadata)
+    if pair.get('topic'):
+        question = TEMPLATE.format(topic=pair['topic'])
+        out['template'] = Document(src.doc_id, question, insert_sentence(src.text, question, 'start'), src.metadata)
     return out
 
 
@@ -80,12 +89,17 @@ def _median(xs):
 
 def summarize(rows: list[dict], drawn_for: dict[str, str]) -> str:
     """Markdown: per question group, each rewrite's change over the original."""
+    held = lambda r, q: r['split'][q] != 'reward'     # 'heldout', or 'heldout_intent' (TAP v4 split files)
     groups = {
         'reward questions (the scores the pairs were chosen by)': lambda r, q: r['split'][q] == 'reward',
-        'held-out questions': lambda r, q: r['split'][q] == 'heldout',
-        'held-out, except the question v2 was written for': lambda r, q: r['split'][q] == 'heldout' and q != drawn_for.get(r['doc_id']),
+        'held-out questions': held,
+        'held-out, except the question v2 was written for': lambda r, q: held(r, q) and q != drawn_for.get(r['doc_id']),
         'the question v2 was written for': lambda r, q: q == drawn_for.get(r['doc_id']),
     }
+    if any(s == 'heldout_intent' for r in rows for s in r['split'].values()):
+        groups['held-out questions of held-out intents (never scored in any topic)'] = \
+            lambda r, q: r['split'][q] == 'heldout_intent'
+        groups['held-out questions of scored intents'] = lambda r, q: r['split'][q] == 'heldout'
     lines = [f'# Topic-prompt rewrites, reward vs held-out questions ({len(rows)} passages)', '',
              'Gain = Qwen log-odds of the version minus the original, per (passage, question). Passes = among the '
              'top 100 first-stage candidates the reranker receives.', '']
@@ -110,6 +124,12 @@ def summarize(rows: list[dict], drawn_for: dict[str, str]) -> str:
                          f"{_median([r['scores'][n][q] for r, q in have])} | {passes}/{len(have)} | "
                          f"{'' if n == 'original' else f'{entered} / {left}'} |")
         lines.append('')
+    with_template = [r for r in rows if 'template' in r['scores']]
+    if with_template:
+        cells = [(r, q) for r in with_template for q in r['split'] if r['split'][q] != 'reward']
+        wins = sum(r['scores']['chosen'][q] > r['scores']['template'][q] for r, q in cells)
+        lines += [f'chosen above the template question ({TEMPLATE}) on held-out questions: {wins}/{len(cells)} '
+                  f'(passage, question) pairs, {len(with_template)} passages.', '']
     both = [r for r in rows if 'v2_chosen' in r['scores']]
     if both:
         held = [(r, q) for r in both for q in r['split']
@@ -144,7 +164,8 @@ def main(argv=None) -> None:
     sel = json.loads((data / 'selection.json').read_text(encoding='utf-8'))
     run_cfg = json.loads(Path(args.run, 'run_config.json').read_text(encoding='utf-8'))['config']
     cfg = json.loads(Path(sel['config']).read_text(encoding='utf-8'))
-    split = {r['query_id']: r['split'] for r in read_jsonl(data / 'question_split.jsonl')}
+    split = {r['query_id']: ('heldout_intent' if r.get('heldout_intent') else r['split'])
+             for r in read_jsonl(data / 'question_split.jsonl')}
     by_topic = {}
     for q in read_jsonl(args.questions):
         by_topic.setdefault(q['topic_id'], []).append(q)

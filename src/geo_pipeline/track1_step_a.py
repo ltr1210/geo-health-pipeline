@@ -14,6 +14,13 @@ nothing qualifies as chosen or chosen - rejected <= min_score_gap; the reason is
 Topic prompts (a skill file with prompt_input: topic, TAP v3): Phi is told the topic name instead of the query,
 and no question reaches it or the checks. Each candidate is scored against the row's reward questions and its
 score is their mean Qwen log-odds; pair_rule 'score' only. Questions held out for evaluation are not in the input.
+
+Title and lead questions (edit_format: title_lead, TAP v4; generate_title_lead_pairs): two stages per document.
+Phi, told the topic and the intent list, lists the questions the source comes closest to answering; each is
+scored at the start of the body (mean over the reward questions); the best becomes the title, the second the lead
+question. Phi then answers the lead question with the query-phrased skills; each lead line is scored under the
+title question. chosen = the best valid lead; rejected = the lowest-scoring question as title over the lead
+question with the lowest-scoring sentence, scored as such. Phi and the reranker alternate, so both are loaded.
 """
 from __future__ import annotations
 
@@ -24,7 +31,7 @@ from dataclasses import dataclass, field
 from .backends import score_documents
 from .devices import accelerator_gb, release_cache
 from .checks import APPLIES, FAITHFULNESS_CHECKS, FORMAT_CHECKS, CheckContext, run_checks, source_head, words
-from .phi_rewriter import RewriteInputTooLong, minimal_system_prompt, system_prompt
+from .phi_rewriter import (RewriteInputTooLong, lead_line, minimal_system_prompt, parse_questions, system_prompt)
 from .textutils import insert_sentence
 from .types import Document, PreferencePair
 
@@ -36,6 +43,7 @@ REASONS = {
     'no_rejected': 'no other candidate to reject',
     'input_too_long': 'the document does not fit the rewriter input budget',
     'no_candidates': 'no skill applies to this document',
+    'questions': 'fewer than two usable questions were written',
 }
 
 
@@ -43,7 +51,7 @@ REASONS = {
 class Candidate:
     skill: str
     code: str
-    kind: str                      # 'skill', 'x1' or 'x2'
+    kind: str                      # 'skill', 'x1', 'x2'; title_lead: also 'question' and 'rejected'
     sentence: str
     check_names: tuple[str, ...] = ()
     doc: Document | None = None
@@ -54,6 +62,10 @@ class Candidate:
     error: str = ''
     truncated: bool = False
     scores: dict | None = None     # topic prompts: the score for each reward question (score is their mean)
+    intent: str = ''               # title_lead: the intent Phi gave the question (the lead question's, for leads)
+    role: str = ''                 # title_lead questions: 'title', 'lead' or 'rejected_title'
+    title: str = ''                # title_lead: the title of this candidate's document
+    lead: str = ''                 # title_lead: its lead line (lead question + sentence)
 
     @property
     def passed(self) -> bool:
@@ -355,6 +367,190 @@ def generate_step_a_pairs(docs, query_rows, rewriter, reranker, skillset, *, bm2
             on_document(source, doc_pairs, current, rows, decision)
         if progress:
             outcome = f'pair {chosen.skill} > {rejected.skill}' if reason is None else f'no pair ({reason})'
+            print(f'  [{doc_index}/{len(docs)}] {outcome}; {phi_calls} Phi calls, {decision["seconds"]}s', flush=True)
+    return pairs, optimized
+
+
+def score_over_questions(reranker, questions, docs):
+    """({query_id: score} per document, whether the reranker cut each document): one reranker pass per question."""
+    scores, truncated = [{} for _ in docs], [False] * len(docs)
+    for qid, question in questions:
+        values = score_documents(reranker, question, docs)
+        flags = list(getattr(reranker, 'last_truncated', None) or [])
+        flags = flags if len(flags) == len(values) else [False] * len(values)
+        for i, (value, cut) in enumerate(zip(values, flags)):
+            scores[i][qid] = float(value)
+            truncated[i] = truncated[i] or bool(cut)
+    return scores, truncated
+
+
+def _mean(scores: dict) -> float:
+    return sum(scores.values()) / len(scores)
+
+
+def plan_lead(source, question, intent, skillset, topics, topic_id, logged):
+    """Stage 2 of a title_lead edit: the check context and the skill candidates ((Candidate, instruction, system
+    prompt), query-phrased) for the lead question, which plays the query; plus log rows of the skills that do not
+    apply."""
+    base = CheckContext(sentence='', source=source.text, title=source.title, query=question, intent=intent or '',
+                        aliases=tuple(topics.get(topic_id, ())), date=str(source.metadata.get('date') or ''),
+                        host=str(source.metadata.get('host') or ''))
+    planned, skipped = [], []
+    for skill in skillset.skills:
+        if not APPLIES[skill.applies_if](base):
+            skipped.append({**logged, 'strategy': skill.id, 'code': skill.code, 'kind': 'skill', 'applies': False,
+                            'valid': None, 'lead_question': question})
+            continue
+        planned.append((Candidate(skill.id, skill.code, 'skill', '', tuple(skillset.base_checks) + tuple(skill.checks),
+                                  intent=intent or ''), skill.instruction, system_prompt('start', 'query')))
+    return base, planned, skipped
+
+
+def _title_lead_row(logged, c: Candidate, chosen, worst, rejected, lead_question) -> dict:
+    return {**logged, 'query_id': None, 'strategy': c.skill, 'code': c.code, 'kind': c.kind, 'sentence': c.sentence,
+            'intent': c.intent, 'role': c.role or None, 'title': c.title or None, 'lead': c.lead or None,
+            'lead_question': lead_question if c.kind != 'question' else None,
+            'score': c.score, 'scores': c.scores, 'checks': c.checks,
+            'valid': c.passed if c.kind == 'skill' else None, 'reranker_truncated': c.truncated,
+            'error': c.error or None, 'error_type': 'generation' if c.error else None,
+            'chosen': c is chosen, 'rejected': c is rejected or c is worst, 'applies': True}
+
+
+def generate_title_lead_pairs(docs, query_rows, rewriter, reranker, skillset, *, topics, min_score_gap, score_type='',
+                              skip_ids=None, on_document=None, progress=False):
+    """Step A for edit_format title_lead (module docstring), one document at a time, Phi and the reranker both
+    loaded. on_document(source, pairs, optimized, rows, decision) is called after each document, as in
+    generate_step_a_pairs, so the caller persists it before the next one starts."""
+    if skillset.edit_format != 'title_lead' or skillset.questions is None:
+        raise ValueError('generate_title_lead_pairs needs a skill file with edit_format title_lead and a questions section')
+    have = (getattr(rewriter, 'prompt_input', 'query'), getattr(rewriter, 'edit_format', 'sentence'))
+    if have != ('topic', 'title_lead'):
+        raise ValueError(f'The rewriter makes {have[1]} edits from {have[0]} prompts; the skill file needs prompt_input '
+                         '"topic" and edit_format "title_lead" (set both in the config)')
+    spec = skillset.questions
+    pairs, optimized = [], []
+    for doc_index, source in enumerate(docs, 1):
+        if skip_ids and source.doc_id in skip_ids:
+            continue
+        started = time.time()
+        if progress:
+            print(f'  [{doc_index}/{len(docs)}] title and lead {source.doc_id}...', flush=True)
+        qrow = query_rows[source.doc_id]
+        topic = qrow['topic']
+        topic_id = qrow.get('topic_id') or source.metadata.get('topic')
+        questions = reward_questions(qrow, skillset)
+        if not questions or not all(str(q or '').strip() for _, q in questions):
+            raise ValueError(f'{source.doc_id}: no question to score against')
+        logged = {'source_doc_id': source.doc_id, 'query': '', 'topic': topic, 'round_index': 1}
+        rows, reason, phi_calls, raw = [], None, 0, ''
+        asked: list[Candidate] = []
+        # Stage 1: Phi lists the questions; each is scored at the start of the body.
+        try:
+            raw = rewriter.generate_questions(source, topic, spec.intents, spec.count, max_new_tokens=spec.max_new_tokens)
+            phi_calls += 1
+            for q in parse_questions(raw, spec.intents, spec.count):
+                c = Candidate('question', 'Q', 'question', q['question'], intent=q['intent'], title=source.title)
+                c.doc = Document(source.doc_id, source.title, insert_sentence(source.text, q['question'], 'start'),
+                                 dict(source.metadata))
+                asked.append(c)
+        except RewriteInputTooLong as exc:
+            reason = 'input_too_long'
+            rows.append({**logged, 'strategy': None, 'kind': 'error', 'valid': False, 'error': str(exc),
+                         'error_type': 'input_too_long'})
+        x0_scores, x0_score = {}, None
+        if reason is None:
+            scored, cut = score_over_questions(reranker, questions, [source] + [c.doc for c in asked])
+            x0_scores, x0_score = scored[0], _mean(scored[0])
+            for c, s, t in zip(asked, scored[1:], cut[1:]):
+                c.scores, c.score, c.truncated = s, _mean(s), bool(t)
+            if len(asked) < 2:
+                reason = 'questions'
+        title_q = lead_q = low_q = chosen = worst = rejected = None
+        leads: list[Candidate] = []
+        if reason is None:
+            order = {id(c): i for i, c in enumerate(asked)}
+            ranked = sorted(asked, key=lambda c: (-c.score, order[id(c)]))
+            title_q, lead_q, low_q = ranked[0], ranked[1], ranked[-1]
+            title_q.role, lead_q.role = 'title', 'lead'
+            low_q.role = low_q.role or 'rejected_title'
+            # Stage 2: Phi answers the lead question with the skills; each lead line is scored under the title.
+            base, planned, skipped = plan_lead(source, lead_q.sentence, lead_q.intent, skillset, topics, topic_id, logged)
+            rows += skipped
+            try:
+                outputs = rewriter.generate_sentences(source, lead_q.sentence, [(i, s) for _, i, s in planned],
+                                                      prompt_input='query')
+            except RewriteInputTooLong as exc:
+                outputs, reason = [], 'input_too_long'
+                rows.append({**logged, 'strategy': None, 'kind': 'error', 'valid': False, 'error': str(exc),
+                             'error_type': 'input_too_long'})
+            phi_calls += len(outputs)
+            for (c, _, _), sentence in zip(planned, outputs):
+                c.sentence, c.title = sentence, title_q.sentence
+                if sentence.strip():
+                    c.lead = lead_line(lead_q.sentence, sentence)
+                    c.doc = Document(source.doc_id, title_q.sentence, insert_sentence(source.text, c.lead, 'start'),
+                                     dict(source.metadata))
+                    c.checks = run_checks(('one_sentence',), dataclasses.replace(base, sentence=c.sentence))
+                else:
+                    c.error = 'empty output'
+                leads.append(c)
+            with_docs = [c for c in leads if c.doc is not None]
+            if with_docs:
+                scored, cut = score_over_questions(reranker, questions, [c.doc for c in with_docs])
+                for c, s, t in zip(with_docs, scored, cut):
+                    c.scores, c.score, c.truncated = s, _mean(s), bool(t)
+            eligible = [c for c in with_docs if c.passed]
+            if reason is None and not eligible:
+                reason = 'checks'
+            elif reason is None:
+                chosen = max(eligible, key=lambda c: (c.score, -len(words(c.sentence)), c.skill))
+                others = [c for c in with_docs if c is not chosen]
+                worst = min(others, key=lambda c: (c.score, c.skill)) if others else chosen
+                rejected = Candidate('rejected', 'R', 'rejected', worst.sentence, intent=low_q.intent, role='rejected',
+                                     title=low_q.sentence, lead=worst.lead)
+                rejected.doc = Document(source.doc_id, low_q.sentence, worst.doc.text, dict(source.metadata))
+                scored, cut = score_over_questions(reranker, questions, [rejected.doc])
+                rejected.scores, rejected.score, rejected.truncated = scored[0], _mean(scored[0]), bool(cut[0])
+                if chosen.score - rejected.score <= min_score_gap:
+                    reason = 'gap'
+        doc_pairs = []
+        if reason is None:
+            doc_pairs.append(PreferencePair(
+                query='', source_doc_id=source.doc_id, start_text=source.text, chosen=chosen.doc.text,
+                rejected=rejected.doc.text, chosen_score=chosen.score, rejected_score=rejected.score, round_index=1,
+                source_title=source.title, chosen_strategy=chosen.skill, rejected_strategy=worst.skill,
+                insert_position='start', score_type=score_type, source_date=str(source.metadata.get('date') or ''),
+                prompt_input='topic', topic=topic, reward_query_ids=tuple(qid for qid, _ in questions),
+                edit_format='title_lead', chosen_title=title_q.sentence, rejected_title=low_q.sentence,
+                lead_question=lead_q.sentence))
+        lead_question = lead_q.sentence if lead_q is not None else None
+        rows += [_title_lead_row(logged, c, chosen, worst, rejected, lead_question) for c in asked + leads]
+        if rejected is not None:
+            rows.append(_title_lead_row(logged, rejected, chosen, worst, rejected, lead_question))
+        decision = {
+            'query_id': None, 'topic_id': topic_id, 'pair_rule': 'score', 'edit_format': 'title_lead',
+            'pair': reason is None, 'reason': reason, 'reason_text': REASONS.get(reason) if reason else None,
+            'chosen': chosen.skill if chosen else None, 'rejected': worst.skill if worst else None,
+            'chosen_score': chosen.score if chosen else None, 'rejected_score': rejected.score if rejected else None,
+            'x0_score': x0_score, 'x0_bm25_rank': None, 'x1_score': None, 'x2_score': None, 'x2_beats_chosen': False,
+            'applicable_skills': len(leads), 'phi_calls': phi_calls, 'seconds': round(time.time() - started, 2),
+            'prompt_input': 'topic', 'topic': topic, 'reward_query_ids': [qid for qid, _ in questions],
+            'x0_scores': x0_scores, 'questions_written': len(asked),
+            'questions': [{'intent': c.intent, 'question': c.sentence, 'score': c.score, 'role': c.role or None}
+                          for c in asked],
+            'title_question': title_q.sentence if title_q else None, 'lead_question': lead_question,
+            'rejected_title': low_q.sentence if low_q else None, 'questions_raw': raw,
+        }
+        current = chosen.doc if chosen is not None else source
+        pairs.extend(doc_pairs)
+        optimized.append(current)
+        release_cache()
+        decision['accelerator_gb'] = accelerator_gb()
+        if on_document is not None:
+            on_document(source, doc_pairs, current, rows, decision)
+        if progress:
+            outcome = (f'pair {chosen.skill} under {title_q.sentence[:60]!r}' if reason is None
+                       else f'no pair ({reason})')
             print(f'  [{doc_index}/{len(docs)}] {outcome}; {phi_calls} Phi calls, {decision["seconds"]}s', flush=True)
     return pairs, optimized
 

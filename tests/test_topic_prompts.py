@@ -244,7 +244,7 @@ class TestTopicEffect(unittest.TestCase):
         src = Document('d1', 'Type 2 diabetes', SOURCE, {})
         others = [Document(f'o{i}', 'Other', f'Unrelated text about knees and elbows {i}.') for i in range(6)]
         index = BM25Index([src] + others)
-        pair = {'topic_id': 'T023', 'start_text': SOURCE, 'insert_position': 'start',
+        pair = {'topic_id': 'T023', 'topic': TOPIC, 'start_text': SOURCE, 'insert_position': 'start',
                 'chosen': 'Type 2 diabetes: walking lowers blood sugar for 38 million Americans.\n' + SOURCE,
                 'rejected': 'Diabetes.\n' + SOURCE}
         v2_pair = {'start_text': SOURCE, 'insert_position': 'start', 'chosen': REWARD[0]['query'] + '\n' + SOURCE}
@@ -256,6 +256,9 @@ class TestTopicEffect(unittest.TestCase):
         self.assertTrue(all(set(v) == set(split) for v in row['scores'].values()))
         chosen = Document('d1', src.title, pair['chosen'], {})
         self.assertEqual(row['scores']['chosen']['T023_Q09'], MockReranker().score(HELD_OUT, chosen))
+        template = topic_effect.versions(src, pair, None)['template']    # the fixed question as title and lead
+        self.assertEqual((template.title, template.text.split('\n')[0]), ('What should I know about Type 2 diabetes?',) * 2)
+        self.assertNotIn('template', topic_effect.versions(src, {k: v for k, v in pair.items() if k != 'topic'}, None))
         self.assertEqual(row['ranks']['v2_chosen']['T023_Q02']['bm25_rank'],
                          index.rank_of(REWARD[0]['query'], 'd1', Document('d1', src.title, v2_pair['chosen'], {})))
         row['drawn_for'] = 'T023_Q02'
