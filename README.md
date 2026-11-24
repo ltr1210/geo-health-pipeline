@@ -142,7 +142,9 @@ python -I scripts/topic_effect.py --data data/tap/v4 --run outputs/tap-v4 --devi
 ```
 
 Phi and the reranker alternate inside each document, so `--step-a-phase` does not apply to this format (`--stop-after`
-restarts do). CHANGELOG.md, "TAP v4: title and lead questions", has the details.
+restarts do). CHANGELOG.md, "TAP v4: title and lead questions", has the details. The DPO pilot of 2026-11-24
+(CHANGELOG, "DPO pilot on v4 pairs") found this format behind the v3 sentence and far behind a fixed template
+question, so the full run is on hold until the format changes.
 
 **DPO pilot on the first batches.** `scripts/run_dpo_pilot.sh` runs step A for `MAX_BATCHES` batches of the real
 run (`run_tap.sh` stops after them and continues later without the variable), trains an adapter on their pairs

@@ -128,10 +128,11 @@ passages, 168 s per passage) and 5 passages of batch 3, made for the DPO pilot. 
 from an empty `outputs/tap-v4` repeats them. The resume fingerprint covers the settings, the inputs and the batch
 size but not the device, so copying those batch directories (and the top-level `run_config.json`,
 `run_history.jsonl`) into the other machine's `outputs/tap-v4` before the first start lets the same command continue
-from batch 3; `BATCH=50` must stay. With CUDA, Qwen scores on the GPU (`device: auto` in the reranker options is
-not set in this config; it says `cpu`, which also works there). The pilot's measurement (CHANGELOG, "DPO pilot on
-v4 pairs") may lead to a format change such as keeping the original title; the fingerprint changes with it and the
-run would start over, so read that entry before investing in a long run.
+from batch 3; `BATCH=50` must stay. The reranker options say `device: cpu`, which also works on a CUDA machine.
+**Do not start the v4 full run in this form.** The pilot's measurement (CHANGELOG, "DPO pilot on v4 pairs", result
+of 2026-11-24 12:06) found the trained v4 edit at +0.57 against +1.25 for the v3 trained sentence and +2.29 for a
+fixed template question on the same passages; the format will change (a broad, topic-naming question instead of
+page-specific ones), and with it the fingerprint, so a run started now would be thrown away.
 
 ## Outputs consumed by the metrics teammate
 

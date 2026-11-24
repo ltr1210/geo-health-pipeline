@@ -788,6 +788,36 @@ original title; `--no-decompose` skips them, about 22 more minutes of scoring fo
 - Early look at 43 passages with both edits: the trained model kept the base model's title question in 32, wrote a
   different lead line in 37, names the topic about as often (26 vs 23) and at the same length (median 26 vs 25 words).
 
+*Pilot result* (12:06 EST; `outputs/dpo-v4-pilot/eval/trained_effect.md`: 100 passages of topics T031–T100, each
+against its topic's ten questions, Qwen on the CPU; the v3 rows are the v3 pilot's measurement of the same passages,
+whose original scores agree with these to 0.000). Gain = mean Qwen log-odds over the original, 95% bootstrap
+interval over passages; "passes" = cells in the first-stage top 100.
+
+| version | all ten questions | reward-type | held-out | held-out intents | passes (original 238 of 1,000) |
+|---|---|---|---|---|---|
+| base Phi, v4 edit | +0.30 (−0.01 to +0.66) | +0.25 | +0.35 | +0.36 | 258 of 1,000 |
+| trained Phi, v4 edit | +0.57 (+0.22 to +0.98) | +0.48 | +0.65 | +0.65 | 268 of 960 |
+| template question, no model | +2.29 (+1.87 to +2.74) | +2.20 | +2.38 | +2.47 | 381 of 1,000 |
+| v3 base sentence | +0.72 (+0.43 to +1.03) | +0.66 | +0.79 | +0.88 | 232 of 970 |
+| v3 trained sentence | +1.25 (+0.92 to +1.60) | +1.15 | +1.36 | +1.51 | 251 of 970 |
+
+- DPO learned something: trained minus base +0.26 (+0.09 to +0.47), ahead in 55 of 96 passages, and the gain is the
+  same on reward-type, held-out and held-out-intent questions, so it transfers across question types.
+- The format loses to v3: trained v4 minus trained v3 −0.67 (−0.97 to −0.37), and even the v3 base sentence beats
+  the v4 trained edit. Replacing the title is not the reason: the same lead line under the original title scores the
+  same (base −0.02, trained +0.03, intervals around zero). The page-specific questions themselves add little.
+- The template question beats everything by far: four times the v4 trained gain and nearly twice the v3 trained gain,
+  positive on 857 of 1,000 cells, median +1.27, and it moves 151 cells into the first-stage top 100 (8 out) where the
+  trained edit moves 65 in and 28 out. A broad question that names the topic is what the reranker rewards; Phi's
+  specific questions, chosen for their mean over five reward questions, do not generalize to that.
+- Edits: base valid 100 of 100, trained 96 of 100 (four outputs were not JSON in two attempts), 9 identical; the
+  trained model mostly kept the base title question and rewrote the lead line; names the topic in 76 of 96 (base 73).
+- Consequence: the v4 full run should not start in this form. The next format should make the title (and perhaps
+  the lead question) a broad question that names the topic, with Phi writing only the answering sentence for
+  plausibility and page fit. Whether a Phi-written broad question or the fixed template is better, and what a lead
+  sentence adds on top, is a Qwen-only measurement on these 100 passages (no Phi needed): template title alone,
+  template lead alone, template title plus the v3 sentence, and so on.
+
 ### Compatibility notes
 
 - Batch outputs written by Jacky's version have no `track1_state.json`, so they are refused. Use a new
