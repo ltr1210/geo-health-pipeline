@@ -1,5 +1,11 @@
-"""Frozen BGE-v2-M3 cross-encoder relevance logits (not embedding similarity)."""
+"""Frozen BGE-v2-M3 cross-encoder relevance logits (not embedding similarity).
+
+Inputs longer than max_length are cut from the right of the document (the query is never cut first), so
+each score_many call records which inputs were cut in `last_truncated`, as the Qwen reranker does; Track 1
+never pairs a candidate whose appended sentence was cut away.
+"""
 from .backends import resolve_runtime_device, resolve_runtime_dtype
+from .devices import _dtype_keyword
 from .types import Document
 
 
@@ -25,23 +31,28 @@ class BGEReranker:
         self.tokenizer = AutoTokenizer.from_pretrained(model_name,**options)
         self.tokenizer.truncation_side = 'right'
         self.model = AutoModelForSequenceClassification.from_pretrained(model_name,
-                     torch_dtype=getattr(torch,dtype),**options).to(device).eval()
+                     **{_dtype_keyword(): getattr(torch,dtype)},**options).to(device).eval()
         self.model.requires_grad_(False)
         if self.model.config.num_labels != 1:
             raise ValueError('BGE adapter requires a single-logit relevance head')
         self.metadata = dict(model_name=model_name,requested_revision=revision,
                     resolved_revision=getattr(self.model.config,'_commit_hash',None),
                     device=str(self.model.device),dtype=dtype,max_length=max_length,
-                    batch_size=batch_size,scoring='raw relevance logit',truncation='longest_first, right')
+                    batch_size=batch_size,scoring='raw relevance logit',score_type='logit',truncation='longest_first, right',
+                    truncated_inputs=0)
+        self.last_truncated: list[bool] = []
 
     def score(self,query: str,doc: Document) -> float:
         return self.score_many(query,[doc])[0]
 
     def score_many(self,query: str,docs: list[Document]) -> list[float]:
-        scores = []
+        scores, truncated = [], []
         for offset in range(0,len(docs),self.batch_size):
             batch = docs[offset:offset+self.batch_size]
             pairs = [(query,doc.title+'\n'+doc.text) for doc in batch]
+            # Full lengths first (special tokens included), to know which inputs the cut below shortens.
+            full = self.tokenizer(pairs,truncation=False,padding=False)['input_ids']
+            truncated.extend(len(ids) > self.max_length for ids in full)
             inputs = self.tokenizer(pairs,padding=True,truncation=True,
                         max_length=self.max_length,return_tensors='pt').to(self.model.device)
             with self.torch.inference_mode():
@@ -52,4 +63,6 @@ class BGEReranker:
             if not self.torch.isfinite(values).all():
                 raise ValueError('BGE produced nonfinite relevance logits')
             scores.extend(values.cpu().tolist())
+        self.last_truncated = truncated
+        self.metadata['truncated_inputs'] += sum(truncated)
         return scores

@@ -1,0 +1,38 @@
+{
+ "what": "the inputs of scripts/full_inputs.py (every training passage, 2026-11-24); compare with --expect",
+ "seed": "tap-full",
+ "all_documents": 12022,
+ "documents": 12022,
+ "topic_source": {
+  "page": 3862,
+  "retrieval": 7160,
+  "v4": 1000
+ },
+ "heldout_topics": [
+  "T037",
+  "T038",
+  "T040",
+  "T041",
+  "T045",
+  "T048",
+  "T049",
+  "T050",
+  "T051",
+  "T059",
+  "T065",
+  "T069",
+  "T070",
+  "T075",
+  "T077",
+  "T085",
+  "T088",
+  "T089",
+  "T096",
+  "T097"
+ ],
+ "heldout_passages": 1937,
+ "eval_passages": 100,
+ "order_sha1": "76cf738d59695a76b93511b5e9d81601c6c57507",
+ "train_sha1": "553b9994277f094d03a440e171d99b03044be18e",
+ "queries_sha1": "c14b41050b6709881f1a15bd12e3554166a7da07"
+}

@@ -33,5 +33,32 @@ class LoadDocumentsTests(unittest.TestCase):
                 load_documents(path)
 
 
+    def write(self, tmp, rows):
+        path = Path(tmp) / "docs.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path
+
+    def test_conflicting_top_level_and_metadata_values_are_rejected(self):
+        row = {"doc_id": "a", "title": "T", "text": "body", "metadata": {"split": "train"}, "split": "test"}
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, r"docs.jsonl:1: \['split'\]"):
+                load_documents(self.write(tmp, [row]))
+            row["split"] = "train"  # the same value twice is fine
+            self.assertEqual(load_documents(self.write(tmp, [row]))[0].metadata, {"split": "train"})
+
+    def test_missing_title_reads_as_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(load_documents(self.write(tmp, [{"doc_id": "a", "text": "body"}]))[0].title, "")
+
+    def test_wrong_types_are_reported_with_the_line(self):
+        bad = [{"doc_id": 7, "title": "T", "text": "body"}, {"doc_id": "", "title": "T", "text": "body"},
+               {"doc_id": "a", "title": "T"}, {"doc_id": "a", "title": "T", "text": "b", "metadata": ["x"]},
+               {"doc_id": "a", "title": None, "text": "body"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            for row in bad:
+                with self.assertRaisesRegex(ValueError, "docs.jsonl:2:"):
+                    load_documents(self.write(tmp, [{"doc_id": "ok", "title": "T", "text": "fine"}, row]))
+
+
 if __name__ == "__main__":
     unittest.main()

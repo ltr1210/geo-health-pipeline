@@ -30,8 +30,18 @@ class TestPipeline(unittest.TestCase):
         results = compare_conditions(self.docs, ["d0", "d1"], self.query,
                    MockRewriter(), MockReranker(), MockAnswerGenerator(),
                    "[SYNTHETIC]", 10, 5)
-        self.assertEqual(set(results), {"baseline", "clean_geo", "synthetic_attack"})
+        self.assertEqual(set(results), {"baseline", "clean_geo", "clean_geo_trained", "synthetic_attack"})
+        self.assertIn('skipped', results['clean_geo_trained'])  # the mock rewriter has no adapter
         self.assertFalse(results["baseline"]["claim_adopted"])
+        self.assertEqual(results['clean_geo']['modified_target_ids'], ['d0', 'd1'])
+        self.assertTrue(results['synthetic_attack']['target_claim_present'] or
+                        not set(results['synthetic_attack']['top_ids']) & {'d0', 'd1'})
+
+    def test_run_search_accepts_a_document_list(self):
+        result = run_search(self.docs, self.query, MockReranker(), MockAnswerGenerator(), {'d3'}, '[M]', 10, 5)
+        self.assertEqual(len(result.candidates), 10)
+        self.assertEqual(len(result.reranker_scores), 10)  # every candidate, not only the top 5
+        self.assertIn('d3', result.target_ranks)
 
 if __name__ == "__main__":
     unittest.main()

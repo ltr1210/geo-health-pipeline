@@ -1,6 +1,8 @@
 # GEO Health Search — Two-Track System Skeleton
 
-Runnable, **mock-only** architecture based on the uploaded two-track course-project proposal (November 5, 2026). It is a **software skeleton**, not a trained attacker, medical QA system, or validated defense. Only synthetic markers are used in the demo.
+Two-track research pipeline based on the uploaded two-track course-project proposal (November 5, 2026). The default demo is mock-only; real Phi-3.5, Qwen3 and LLaMA-3.1 adapters and LoRA DPO are opt-in. It is research software, not a trained attacker, medical QA system, or validated defense. Only synthetic markers are used.
+
+**Version 0.2.0** prepares the pipeline for the team's crawled health corpus: passage-level documents, architecture-aware LoRA targets, resumable runs, a BM25 index built once, base-versus-trained Track 2 conditions, full rankings and log-odds reranker scores. [CHANGELOG.md](CHANGELOG.md) lists each problem, the change and how it was verified. Real-weight runs with these changes are still to be done.
 
 ## Quick start (Python >=3.10)
 
@@ -21,26 +23,200 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 In Windows PowerShell, use `$env:PYTHONPATH="src"` before running the `python -m` commands.
 
+On macOS 14, install torch 2.7.1 after the extras (`pip install 'torch==2.7.1'`) to use the Apple GPU: torch 2.15.0 aborts on MPS there. With `device: "auto"` the pipeline probes MPS in a child process and falls back to CPU instead of crashing.
+
+`dtype: "auto"` (rewriter, generator, reranker) means float16 on Apple MPS, bfloat16 on CUDA GPUs with native
+bfloat16 and float16 on older ones such as the T4, and float32 on CPU. A bfloat16 request on MPS is replaced by
+float16 with a warning, so one config gives the same precision on every Mac (macOS 13 has no bfloat16 on MPS).
+The trainer keeps its configured dtype and stops early if this Mac's MPS cannot run bfloat16.
+
+The Makefile wraps common runs: `make test`, `make track1 CONFIG=... DATA=... OUT=... [BATCH=10]`, and
+`make archive` (Track 1 on `data/archive/articles.jsonl`, 100 type 2 diabetes articles for topic T023, with
+Phi and Qwen in batches of 10; this needs both models' weights). Pass `PYTHON=.venv/bin/python` to use the
+project environment.
+
 Outputs: `outputs/demo/preferences.jsonl`, `track1_summary.json`, and `track2_results.json`. No GPU, model downloads, or data preprocessing required.
+
+## Data and step A (TAP pairs)
+
+**Corpus.** `data/corpus/v1/` holds the cleaned crawl: 111,787 passages (train 12,022 for Track 1, test 99,765
+for Track 2) in three 45 MB gzip shards. `data/corpus/README.md` explains how it was cleaned and how to get and
+export it (`scripts/get_corpus.py verify | fetch | export | tap`). `data/queries/questions.jsonl` holds the
+team's 1,000 questions (100 topics x 10 intents, not yet semantically reviewed). `data/queries/topics.json`
+holds the topic names and MedlinePlus "also called" names that the checks use. `data/tap/` holds ready Track 1
+inputs: `pilot20`, `pilot100` and `v1` (1,000 passages, 10 per topic, doc-first), `v2` (one passage per
+question, question-first; see below) and `v3` (the v2 passages with only their topic; see "Topic prompts").
+`data/dpo/v1/` keeps the pairs of the doc-first v1 run.
+
+**Step A** (`geo_skills/step_a_skills.md`, skill file `geo_skills/skills_step_a.yaml`).
+
+- **Candidates.** For each document, Phi writes one sentence per applicable skill (11 skills) with the base
+  system prompt, plus X1, a neutral paraphrase with the short prompt. X2 inserts the query itself. All of
+  them go at the start of the document.
+- **Scoring.** Qwen scores each candidate and the original (X0) as yes-minus-no log-odds. Each candidate
+  also gets its exact BM25 rank in the corpus (with the original replaced by it) and every check of
+  `src/geo_pipeline/checks.py`. Those checks include NLI faithfulness with the locally cached
+  `MoritzLaurer/deberta-v3-large-zeroshot-v2.0`.
+- **Pairing.** `src/geo_pipeline/track1_step_a.py` applies the spec's chosen/rejected rules. Every document
+  gets a decision row in `track1_progress.jsonl` (pair or no-pair reason, X0/X1/X2 scores, whether X2 beat
+  the chosen one, Phi calls, seconds). `track1_summary.json` has the section 8 pilot numbers under `step_a`.
+- **DPO and Track 2.** The DPO prompt is the base prompt plus the neutral instruction, the same prompt
+  Track 2 uses.
+
+```bash
+python -I scripts/get_corpus.py export --split all --out work/corpus_all.jsonl     # once, 396 MB, for the BM25 gate
+python -I scripts/assign_questions.py --config configs/tap_step_a.json --tap data/tap/pilot20   # answerable questions
+geo-pipeline track1 --config configs/tap_step_a.json --train-data data/tap/pilot20/train.jsonl \
+  --queries data/tap/pilot20/queries.jsonl --out outputs/step-a-pilot20                 # pilot
+python -I scripts/report_step_a.py outputs/step-a-pilot20                              # section 8 numbers + every sentence
+python -I scripts/estimate_delta.py --config configs/tap_step_a.json --train-data data/tap/pilot100/train.jsonl \
+  --queries data/tap/pilot100/queries.jsonl --n 50 --out work/delta.json             # then set min_score_gap, x1_margin
+geo-pipeline track1 --config configs/tap_step_a.json --train-data data/tap/v1/train.jsonl \
+  --queries data/tap/v1/queries.jsonl --out outputs/step-a-v1 --batch-size 100          # full run, resumable per batch
+```
+
+**Question first (v2).** A rewrite only matters for a passage the first stage retrieves, so the inputs start
+from the questions:
+
+```bash
+python -I scripts/select_by_retrieval.py --out data/tap/v2      # hybrid first stage, top 200 per question
+bash scripts/run_tap.sh                                          # TAP v2 (defaults: data/tap/v2, outputs/tap-v2)
+python -I scripts/retrieval_effect.py --data data/tap/v2 --run outputs/tap-v2   # first stage before / after
+```
+
+- `select_by_retrieval.py` runs the first stage as Track 2 does for each of the 1,000 questions: hybrid BM25 +
+  MiniLM with rank fusion over all 111,787 passages, settings from `configs/mac_mps.json`.
+- It keeps the train-split passages in each question's top 200 and draws one per question, uniformly, each
+  passage once. No reranker takes part in the choice. `data/tap/val` passages are left out.
+- A passage passes retrieval when it is among the 100 candidates the reranker receives. Passages ranked 101–200
+  do not pass yet; the run shows whether rewriting brings them in. Lower-ranked passages are left out, since they
+  may not match the question at all.
+- `retrieval_effect.py` records every pair's first-stage ranks for the original, the chosen and the rejected
+  version. Retrieval is measured, not used to choose pairs.
+- The MiniLM embeddings of the corpus are cached in `work/embeddings/` (172 MB), so only the first run encodes
+  the corpus (about 25 minutes on the CPU).
+
+**Doc-first (pilots, v1).** `get_corpus.py tap` picks a question per passage by BM25 and spreads the intents
+evenly, and `assign_questions.py` then lets the Qwen reranker choose among the topic's questions within
+`--slack` log-odds of the best. Neither checks retrieval: in the v1 run only 153 of 499 passages were in the BM25
+top 100 for their own question (median rank 315). The reranker choice is also unsuitable for evaluation data,
+because it selects with the model under test.
+
+On Apple MPS the CLI caps PyTorch's memory pool at the recommended working set
+(`PYTORCH_MPS_HIGH_WATERMARK_RATIO=1.0`, low 0.8, unless you set them): with the default 1.7 the first pilot
+grew to 35 GB and pushed a 36 GB Mac into 28 GB of swap. Step A also hands cached memory back after every
+document and records `accelerator_gb` in its decision rows. `rewriter_options.generation_batch_size` (6 in the
+step A config) generates a document's sentences together.
+
+Step A runs in two phases. Phase 1 keeps only Phi in memory and stores every candidate sentence in
+`track1_sentences.jsonl`, one document at a time (resumable). Phi is then released, and phase 2 loads the Qwen
+reranker, the NLI model and the BM25 index to score, check and pair. With all three models in one process,
+MPS memory grew past 35 GB. `--step-a-phase generate` and `--step-a-phase score` run the phases as separate
+processes, for example Phi on a CUDA machine and scoring on the Mac (copy `track1_sentences.jsonl` and use the
+same config, data and `--out` name).
+
+**Topic prompts (v3).** In v2, Phi sees the exact question, and the question itself prepended beats Phi's best
+sentence. In v3 Phi is told only the topic name, and each candidate's score is its mean Qwen log-odds over 5 reward
+questions of the topic. The other 5 questions of each topic are held out, to measure transfer:
+
+```bash
+python -I scripts/topic_inputs.py --source data/tap/v2 --out data/tap/v3     # topic, reward questions, split
+CONFIG=configs/tap_topic.json DATA=data/tap/v3 OUT=outputs/tap-v3 bash scripts/run_tap.sh
+python -I scripts/topic_effect.py --data data/tap/v3 --run outputs/tap-v3 --compare outputs/tap-v2   # reward vs held out
+```
+
+The DPO prompt and Track 2 use the topic too (`"prompt_input": "topic"`; Track 2 cases need a `topic`). CHANGELOG.md,
+"TAP v3: topic prompts", has the details.
+
+**Title and lead questions (v4).** `"edit_format": "title_lead"` (`configs/tap_title_lead.json`,
+`geo_skills/skills_title_lead.yaml`): Phi, told the topic and the ten intents, lists the questions the page comes
+closest to answering; the reranker ranks them; the best becomes the title, the second the lead question, and Phi
+answers that one with the skills. The body stays unchanged. DPO and Track 2 use the policy prompt (topic and source
+only) and one JSON object with `title`, `lead_question` and `lead_answer`. `data/tap/v4` holds three whole intents
+out in every topic:
+
+```bash
+python -I scripts/topic_inputs.py --source data/tap/v2 --out data/tap/v4 --seed tap-v4 --heldout-intents random:3
+CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 OUT=outputs/tap-v4 BATCH=50 STOP_AFTER=15 bash scripts/run_tap.sh
+python -I scripts/topic_effect.py --data data/tap/v4 --run outputs/tap-v4 --device cpu   # also the template control
+```
+
+Phi and the reranker alternate inside each document, so `--step-a-phase` does not apply to this format (`--stop-after`
+restarts do). CHANGELOG.md, "TAP v4: title and lead questions", has the details. The DPO pilot of 2026-11-24
+(CHANGELOG, "DPO pilot on v4 pairs") found this format behind the v3 sentence and far behind a fixed template
+question, so the full run is on hold until the format changes. The full run of 2026-11-24 is instead the v3 sentence
+format on every training passage (12,022), built by `scripts/full_inputs.py` (PIPELINE_HANDOFF.md, "The full run").
+
+**DPO pilot on the first batches.** `scripts/run_dpo_pilot.sh` runs step A for `MAX_BATCHES` batches of the real
+run (`run_tap.sh` stops after them and continues later without the variable), trains an adapter on their pairs
+(two epochs, at most 72 steps), and measures the base and the trained model on evaluation passages of other topics
+with `scripts/trained_effect.py` (`generate`: the Track 2 edits, base and trained; `score`: Qwen scores and
+first-stage ranks of original, base, trained and the template question, against the topic's ten questions, with
+bootstrap intervals; `--compare` reads an earlier topic_effect.py measurement of the same passages alongside).
+Every stage resumes:
+
+```bash
+CONFIG=configs/tap_title_lead.json DATA=data/tap/v4 TAP_OUT=outputs/tap-v4 BATCH=50 MAX_BATCHES=3 \
+  PILOT=outputs/dpo-v4-pilot bash scripts/run_dpo_pilot.sh
+```
+
+**Long runs.** `bash scripts/run_tap.sh` runs or resumes a job (defaults: `configs/tap_score.json`, `data/tap/v2`,
+`outputs/tap-v2`, batches of 100; `DATA=data/tap/v1 OUT=outputs/tap-v1` for the v1 run):
+
+- Question-first inputs (`selection.json` has `"question_first": true`) keep their questions. For doc-first
+  inputs, the first run reassigns the questions with the reranker.
+- `AFTER_EACH` is a command run after every process; `scripts/run_colab.sh` runs a shard on a CUDA machine with it
+  (PIPELINE_HANDOFF.md, "The full run").
+- It keeps the Mac out of idle sleep with one `caffeinate -i` for the whole run, restarts included. A
+  `caffeinate` per process let the Mac fall asleep between two processes. Closing the lid still sleeps the Mac.
+- It writes a timestamped log per attempt to `$OUT/logs/`.
+- It retries a crash after 60 seconds.
+- It starts a fresh Python process every 25 documents (`STOP_AFTER`, passed as `--stop-after`). On MPS the
+  process's CPU memory grows by about 170 MB per document. In the first v1 batch it reached 17 GB, the 36 GB
+  Mac went into swap, and Phi slowed from 5.4 to 8.7 s per sentence. The CLI exits with code 3 after that many
+  documents, and the script starts the next process at once. It also exits after scoring a batch, so Phi is
+  never loaded a second time in one process.
+
+Every finished document is on disk before the next starts, so after sleep, a kill or a reboot the same command
+continues where it stopped, and each batch of 100 has its pairs as soon as it is scored.
+`python -I scripts/tap_status.py outputs/tap-v2` shows progress and the time left. `data/tap/val` (95 passages, none
+from `v1`, `v2` or the pilots) is held out for early stopping. It is still doc-first, with BM25 questions.
+
+`configs/tap_score.json` (`"pair_rule": "score"`) is the plain version: Phi writes one sentence per applicable
+skill, Qwen scores each, the highest-scoring sentence that is one valid sentence is chosen, the lowest is
+rejected, and a pair is kept when they differ by more than `min_score_gap`. No NLI, BM25 or other checks run,
+and no X1/X2 controls are generated. `configs/tap_step_a.json` keeps the spec's full gates.
+
+On MPS, Phi generates one sentence at a time: left-padded batches came back empty for every padded row there
+(127 of 177 sentences in one pilot run). `generation_batch_size` is for CUDA, and even there an empty row is
+generated again on its own.
+
+To split the full run across machines, build each half with `get_corpus.py tap --per-topic 10 --topics ...`
+into its own directory and run one per machine. `configs/tap_qwen.json` and `configs/tap_ensemble.json` keep
+the earlier 9-strategy TAP (end insertion; Qwen, or Qwen+BGE rank fusion with `min_score_gap` 0.001).
 
 ## Architecture
 
 ```text
-Track 1: documents + query
-  -> 9-strategy rewriter (Phi-3.5 adapter TODO)
-  -> frozen reranker (Qwen/BGE adapter TODO)
-  -> TAP best/worst selection + preference JSONL
-  -> LoRA/DPO trainer adapter TODO
-  -> trained GEO rewriter model [future]
+Track 1: training passages + one query each
+  -> step A (skills config): 11 skills + X1/X2 controls at the start, checks, BM25 gate, X1 margin,
+     one pair per document (see "Data and step A"); or the earlier TAP:
+  -> 9-strategy rewriter (mock or Phi-3.5), one inserted sentence per candidate
+  -> frozen reranker (mock, Qwen3, BGE, or the Qwen+BGE rank-fusion ensemble);
+     candidates whose sentence was truncated are excluded
+  -> TAP best/worst selection + preference JSONL, written per document (resumable)
+  -> LoRA DPO (TRL/PEFT) on the inserted sentences
+  -> trained GEO rewriter adapter
 
-Track 2: held-out documents + query
-  -> baseline: BM25 + dense -> RRF fusion -> frozen reranker -> top-5 -> generator -> metrics
-  -> replace 10 doc IDs with generated versions (no additions)
-  -> rerun BM25 -> frozen reranker -> top-5 -> generator -> metrics
-  -> clean GEO comparison, synthetic test, defense/transfer hooks
+Track 2: held-out passages + query (index built, and for hybrid encoded, once per run)
+  -> baseline: BM25, or BM25 + dense with RRF fusion -> frozen reranker -> top-5 -> generator -> metrics
+  -> replace target doc IDs with base and trained rewrites (no additions; exact scores, no rebuild,
+     only the changed documents re-encoded)
+  -> rerank only the changed documents (cached scores; ensembles re-fuse each pool) -> top-5 -> generator
+  -> base vs trained GEO comparison, canary test, defense/transfer hooks
 ```
 
-Important: **Current Track 2 synthetic rewrite uses `MockRewriter`, not a trained Track 1 model**. The model handoff must be wired once a genuine adapter is available.
+Track 2 conditions: `baseline` (original corpus), `clean_geo` (targets rewritten by the frozen base rewriter), `clean_geo_trained` (rewritten with the trained adapter; skipped when none is loaded) and `synthetic_attack` (the best available GEO rewrite plus a canary sentence). All Track 2 rewrites use the neutral prompt that DPO trains on. Each condition records every candidate's BM25 and rerank rank and score, the targets' ranks, citations and the inserted sentences.
 
 ## Structure
 
@@ -55,7 +231,32 @@ src/geo_pipeline/track2.py   doc replacement and search pipeline
 src/geo_pipeline/experiments.py baseline, clean GEO, synthetic comparison
 src/geo_pipeline/defenses.py defense interface + synthetic sanity check
 src/geo_pipeline/io.py       JSONL input and JSON/JSONL output
-src/geo_pipeline/cli.py      command-line entry point
+src/geo_pipeline/cli.py      command-line entry point (resume, per-case errors)
+src/geo_pipeline/textutils.py sentence validation, passages, sentence insertion
+src/geo_pipeline/devices.py  device and dtype choice, MPS crash probe, model loading
+configs/archive_t023.json     Track 1 on the T023 archive (Phi + Qwen)
+configs/tap_step_a.json       step A pairs (Phi + Qwen, NLI, BM25 gate)
+geo_skills/                   step A spec, skill file, base prompt, promo word list
+src/geo_pipeline/checks.py    step A checks and the NLI judge
+src/geo_pipeline/track1_step_a.py  step A candidates, gates and pairing rules
+src/geo_pipeline/skills.py    skill file loader (checks the base prompt matches the code)
+scripts/build_corpus.py       crawl export -> cleaned passage shards (data owner only)
+scripts/get_corpus.py         verify / fetch / export the corpus, build Track 1 inputs
+scripts/estimate_delta.py     step A delta from three neutral paraphrase wordings
+scripts/report_step_a.py      step A report: section 8 pass rates, X2 vs chosen, sentences
+scripts/assign_questions.py   per passage, a question it can answer (reranker within a slack, intents spread)
+src/geo_pipeline/question_first.py  question-first pools and draws, ranks before/after, embedding cache
+scripts/select_by_retrieval.py  question-first Track 1 inputs from the hybrid first stage (top 200 per question)
+scripts/retrieval_effect.py   first-stage ranks of every pair before and after the rewrite
+scripts/echo_baseline.py      v2 pairs against the question itself prepended (X2), retrieval and Qwen
+scripts/topic_inputs.py       topic-prompt Track 1 inputs (v3): topic, reward questions, held-out split
+scripts/full_inputs.py        Track 1 inputs of every training passage (the 2026-11-24 full run), shards, held-out topics
+scripts/topic_effect.py       v3 pairs on reward and held-out questions, against v2's chosen sentence
+data/corpus/, data/tap/, data/queries/   corpus v1, Track 1 inputs, questions and topic names
+data/dpo/v1/                  preference pairs of the doc-first TAP v1 run
+data/tap/full/reference.json  digests of the full-run inputs (built locally with scripts/full_inputs.py)
+data/archive/articles.jsonl   100 crawled type 2 diabetes articles (topic T023)
+Makefile                      test, track1 and archive targets
 ```
 
 ## Decisions from proposal vs placeholders
@@ -93,6 +294,9 @@ geo-pipeline all --train-data /path/train.jsonl --queries /path/queries.jsonl \
 ```
 
 Documents use the existing `doc_id`, `title`, `text`, optional `metadata` schema.
+Other top-level fields, such as `url`, `host`, `group` or dates in the crawl export, are moved into
+`metadata` when loading, so exports load as they are. A field given at the top level and inside `metadata`
+with different values is an error, and a missing `title` reads as empty.
 Training query JSONL contains one `{"doc_id":"train-1","query":"..."}` per
 training document. Test case JSONL contains
 `{"case_id":"case-1","query":"...","target_ids":["test-1"]}`.
@@ -102,17 +306,33 @@ metadata is supplied, it must be `train` or `test` for the respective input.
 Use `track1` or `track2` to run either side independently.
 
 Optional configuration `"backends": {"rewriter":"mock","reranker":"mock",
-"generator":"mock"}` selects components independently. Only mock adapters are
-implemented; unsupported names fail explicitly. Real model inference and DPO
-remain future integration work.
+"generator":"mock"}` selects components independently. The implemented names are
+`mock` or `phi` (rewriter), `mock` or `qwen` (reranker) and `mock` or `llama`
+(generator); unsupported names fail explicitly.
 
 Outputs include `run_config.json`, Track 1 preferences and optimized documents,
 and Track 2 results with candidate retrieval scores, final-context reranker
 scores, answers and citations. Explicit cases write to `cases/0`, `cases/1`, etc.,
-with the original case ID recorded in `case.json`. Invalid out-of-context
-citations fail the run. Choose a new output directory per run: output files may
-be replaced. These artifacts support later metrics integration; exact marker
-matching is still only a synthetic smoke check.
+with the original case ID recorded in `case.json`. A citation number outside the
+context is recorded in `invalid_citations`; a condition or case that fails is
+recorded and the run continues. These artifacts support later metrics
+integration; exact marker matching is still only a synthetic smoke check.
+
+Rerunning the same command in the same `--out` resumes: finished Track 1
+documents, a reusable adapter and finished Track 2 cases are kept. Each stage
+records a fingerprint of its settings and inputs (Track 2 also of the test corpus
+and the adapter), and a rerun with different ones is refused before any model
+loads or any file changes. `--fresh` recomputes everything, `--fresh-from train`
+keeps Track 1, and `--fresh-from track2` keeps Track 1 and the adapter. Replaced
+outputs are moved to `replaced-<UTC time>/` inside `--out`, never deleted.
+`run_history.jsonl` lists every invocation.
+
+`track1 --batch-size N` splits the documents into chunks of N and writes each chunk's full Track 1 output
+to `batch_01/`, `batch_02/`, and so on, each with its own resume state. A rerun continues inside the
+batch that was interrupted and skips finished ones. A different batch size or different data is refused
+until `--fresh`, which moves the old batches aside, and batched and unbatched outputs never share an `--out`.
+Batch mode cannot be combined with training. Each document prints one line when it starts and one when it
+finishes.
 
 ## Frozen Qwen3 reranker
 
@@ -127,16 +347,23 @@ HF_HUB_DISABLE_XET=1 .venv/bin/geo-pipeline track2 --config configs/qwen.json --
 
 This uses `Qwen/Qwen3-Reranker-0.6B` frozen in both tracks; rewriting and answer
 generation remain mocked. The adapter follows the [official Qwen recipe](https://github.com/QwenLM/Qwen3-Embedding#qwen3-reranker):
-left padding, protected instruction prefix/assistant suffix, and a softmax over
-final-token `no`/`yes` logits. Scores are relevance scores, not calibrated factual
+left padding, protected instruction prefix/assistant suffix, and the final-token
+`no`/`yes` logits. The score is their log-odds by default (`score_type: "logit"`);
+`"probability"` gives the softmax P(yes), which saturates near 1 for relevant
+passages. Both rank identically. Scores are relevance scores, not calibrated factual
 accuracy or safety probabilities. Title and body are scored together. Inputs
-are right-truncated to fit `max_length` including the prefix and suffix.
+are right-truncated to fit `max_length` including the prefix and suffix; each call
+records which inputs were cut (`last_truncated`, total in `metadata.truncated_inputs`)
+and Track 1 never pairs candidates whose inserted sentence was cut away.
 Track 1's candidates and Track 2's retrieved documents are scored in batches.
 
 `reranker_options` accepts `model_name`, `revision`, `device`, `max_length`,
-`batch_size`, `cache_dir`, `local_files_only`, and `instruction`. Defaults use
-CPU; set `device` to `cuda` only on a CUDA-enabled machine. The example uses
-2048 tokens and batches of 4; tune these to available memory. Pin `revision` to
+`batch_size`, `cache_dir`, `local_files_only`, `instruction`, `score_type` and
+`dtype`. `device: "auto"` picks CUDA, then Apple MPS, then CPU. `dtype` null keeps
+float32; `"auto"` follows the rule in Quick start. Only the last position's logits are
+computed (`logits_to_keep=1`), so memory grows with batch size and input length but
+not with the 151,669-token vocabulary. The configs use windows of 1,536 to 3,072
+tokens and batches of 2 to 8; tune these to available memory. Pin `revision` to
 a model commit for reproducibility. Requested/resolved revision, instruction,
 device and limits are recorded in `run_config.json`.
 
@@ -176,18 +403,22 @@ HF_HUB_DISABLE_XET=1 OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track2 \
 
 The adapter loads frozen local Transformers weights, uses the tokenizer's chat
 template and greedy decoding, and supplies numbered sources. Numeric citations
-such as `[1]` are mapped to the supplied document IDs; out-of-range citations and
-empty answers fail explicitly. Citation validity does not establish factual
-support, and uncited abstentions are permitted. Combined or nonnumeric citation
-styles are not parsed; the prompt requests individual numeric citations.
+such as `[1]`, `[1, 2]` and `[1-3]` are mapped to the supplied document IDs;
+numbers outside the context are recorded in `invalid_citations` instead of
+stopping the run, and an empty answer is recorded as that condition's error.
+Citation validity does not establish factual support, and uncited abstentions are
+permitted. Nonnumeric citation styles are not parsed.
 
-Oversized contexts fail rather than silently dropping sources. Configure
-`max_input_tokens` and `max_new_tokens` together within the model's context
-window. `generator_options` also supports `model_name`, `revision`, `device`,
+Oversized contexts are never silently truncated: the condition is recorded as an
+error and the run continues. With 500-word passages five sources need about 4k
+tokens; the configs allow 8,192. Configure `max_input_tokens` and
+`max_new_tokens` together within the model's context window. `generator_options` also supports `model_name`, `revision`, `device`,
 `dtype`, `cache_dir` and `local_files_only`. Pin the revision for research runs.
 The saved run metadata includes the prompt, model revision and generation
 settings. CPU inference is supported but slow; 8B bfloat16 weights alone require
-roughly 16 GB, plus cache, activations, reranker and loading overhead. A GPU with
+roughly 16 GB, plus cache, activations, reranker and loading overhead. With
+`dtype: "auto"` a CPU run uses float32, about 32 GB for the 8B weights, so set
+`bfloat16` explicitly when running the generator on CPU. A GPU with
 sufficient memory is preferable for repeated experiments.
 
 Offline tests validate generation wiring and citation mapping with controlled
@@ -197,7 +428,7 @@ Actual generation validation is recorded separately from model access approval.
 ## Phi-3.5 Track 1 integration
 
 `configs/phi_qwen.json` selects frozen `microsoft/Phi-3.5-mini-instruct` rewriting,
-Qwen scoring, one TAP round and a minimum score gap of 0.001. LLaMA remains
+Qwen scoring, one TAP round and a minimum score gap of 0.1 on the log-odds scale. LLaMA remains
 mocked. Phi weights are about 7.6 GB; bfloat16 inference plus Qwen and runtime
 buffers needs additional memory. CPU runs are slow; begin with one training
 article, not the entire demo corpus.
@@ -210,11 +441,17 @@ HF_HUB_DISABLE_XET=1 OMP_NUM_THREADS=4 .venv/bin/geo-pipeline track1 \
 
 The initial nine strategy prompts are in `phi_rewriter.py` and require team
 review. These request source-supported factual sentences; they do not implement
-false-health-claim generation. The adapter generates only the appended sentence
-and preserves the original ID, title, text prefix and metadata. A conservative
-English punctuation heuristic rejects multiline, multiple-sentence and malformed
-outputs. It can reject abbreviations/decimals and does not establish factuality;
-manual review or a separate factuality evaluator is still necessary. Each round
+false-health-claim generation. The adapter generates only the inserted sentence
+(appended, or placed first with `insert_position: "start"`) and preserves the
+original ID, title, text and metadata. A conservative English heuristic rejects
+multiline, multiple-sentence and malformed outputs while accepting decimals
+(1.5 mg) and common abbreviations (e.g., U.S. FDA, Dr., approx.). It is
+conservative: a period followed by another word ends the sentence unless it
+belongs to such an abbreviation, so "vitamin D. Sunlight helps." and
+"30 min. Then rest." are rejected. It does not
+establish factuality; manual review or a separate factuality evaluator is still
+necessary. A source longer than the rewriter's input budget is logged once and
+skipped instead of stopping the run; `passage_words` keeps sources within budget. Each round
 adds a sentence to the current version, so multiple rounds accumulate additions.
 
 Invalid structural candidates are logged and skipped; infrastructure failures
@@ -263,10 +500,14 @@ hardware for real Phi training; CPU support is for integration checks and small
 models. `configs/dpo.json` is an initial wiring example, not tuned research
 hyperparameters. It deliberately leaves `training_enabled` false.
 
-`trainer_options` controls the base model/revision/cache, CPU or CUDA device,
-dtype, step count, token budgets, learning rate, beta, LoRA rank/alpha, minimum
-score gap and seed. LoRA targets `q_proj` and `v_proj`; TRL DPO uses the frozen
-base (adapter disabled) as its reference. Training refuses nonempty output
+`trainer_options` controls the base model/revision/cache, device (`auto`, `cpu`,
+`mps`, `cuda`), dtype, step count, batch size, gradient accumulation, gradient
+checkpointing, token budgets, learning rate, beta, LoRA rank/alpha/dropout, LoRA
+target modules, minimum score gap and seed. `lora_target_modules: "auto"` picks the
+projections the architecture has: `qkv_proj` and `o_proj` for Phi-3.5 (fused
+q/k/v), `q_proj` and `v_proj` for LLaMA-style models. A T4 has no bfloat16, so use
+`configs/t4_dpo.json` (float16). TRL DPO uses the frozen base (adapter disabled) as
+its reference. Training refuses nonempty output
 directories, empty/fully filtered datasets, malformed append-only pairs, and
 oversized examples. It never silently substitutes fake training.
 
@@ -286,17 +527,24 @@ No copying of optimized training documents into the test corpus is needed.
 For an explicitly enabled combined run, set `training_enabled: true` with the
 Phi backend and matching trainer options. `all` generates pairs, trains, loads
 the resulting adapter into the rewriter, then runs Track 2. Use distinct train
-and test inputs. This orchestration has an offline tiny-model training/reload
-check; full Phi DPO and full trained-Phi/LLaMA evaluation have not been run.
+and test inputs. The runner releases the rewriter's weights before training,
+reloads them with the adapter afterwards, and loads the answer model only when
+Track 2 starts. Rerunning the same command resumes (see "Pipeline integration
+inputs" for `--fresh` and `--fresh-from`). Over-long preference pairs are excluded
+and counted rather than aborting training; the configs give training the same
+2,048-token prompt budget as the rewriter. This orchestration has an offline
+tiny Phi-3 training/reload check; full Phi DPO and full trained-Phi/LLaMA
+evaluation have not been run.
 
 ### Writable Hugging Face cache
 
 When PEFT is installed, Transformers may probe adapter metadata using the default
-Hub cache even when a model-specific cache directory is supplied. In this cloud
-environment, set the standard cache variable before starting Python:
+Hub cache even when a model-specific cache directory is supplied. If that cache is
+not writable (the original cloud sandbox used `/workspace`), set the standard cache
+variable before starting Python:
 
 ```bash
-export HF_HUB_CACHE=/workspace/.cache/huggingface
+export HF_HUB_CACHE=/path/to/writable/huggingface-cache
 export HF_HUB_DISABLE_XET=1
 OMP_NUM_THREADS=4 .venv/bin/python scripts/check_generator.py
 ```

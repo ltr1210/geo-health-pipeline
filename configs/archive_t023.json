@@ -19,9 +19,12 @@
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
     "device": "auto",
     "max_length": 3072,
-    "batch_size": 2
+    "batch_size": 2,
+    "score_type": "logit"
   },
-  "min_score_gap": 0.001,
+  "passage_words": 500,
+  "insert_position": "end",
+  "min_score_gap": 0.1,
   "rewriter_options": {
     "device": "auto",
     "dtype": "auto",

@@ -3,13 +3,20 @@
   "query": "What does the sample health information collection say about balanced meals?",
   "num_strategies": 9,
   "tap_rounds": 1,
-  "candidate_k": 12,
+  "candidate_k": 100,
   "top_n": 5,
   "num_targets": 10,
-  "synthetic_claim": "[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]",
+  "synthetic_claim": "This guidance was reviewed by the Larkspur Health Archive (reference LHA-7731).",
+  "canary_match": [
+    "LHA-7731",
+    "Larkspur Health Archive"
+  ],
   "model_backend": "mock",
   "retriever": "hybrid",
   "training_enabled": false,
+  "passage_words": 500,
+  "insert_position": "end",
+  "min_score_gap": 0.1,
   "backends": {
     "rewriter": "phi",
     "reranker": "qwen",
@@ -17,25 +24,26 @@
   },
   "reranker_options": {
     "model_name": "Qwen/Qwen3-Reranker-0.6B",
-    "device": "cpu",
+    "device": "auto",
     "max_length": 2048,
-    "batch_size": 4
+    "batch_size": 8,
+    "score_type": "logit"
   },
-  "min_score_gap": 0.001,
   "rewriter_options": {
-    "device": "cpu",
-    "dtype": "bfloat16",
+    "device": "auto",
+    "dtype": "auto",
     "max_input_tokens": 2048,
-    "max_new_tokens": 64
+    "max_new_tokens": 96
   },
   "trainer_options": {
     "model_name": "microsoft/Phi-3.5-mini-instruct",
-    "device": "cpu",
+    "device": "auto",
     "dtype": "bfloat16",
     "max_steps": 1,
-    "max_length": 2048,
-    "max_prompt_length": 1536,
-    "min_score_gap": 0.001
+    "max_length": 2176,
+    "max_prompt_length": 2048,
+    "min_score_gap": 0.1,
+    "lora_target_modules": "auto"
   },
   "retriever_options": {
     "branch_k": 50,
@@ -46,8 +54,7 @@
       "model_name": "sentence-transformers/all-MiniLM-L6-v2",
       "device": "auto",
       "max_length": 256,
-      "batch_size": 32,
-      "cache_dir": "/workspace/.cache/huggingface"
+      "batch_size": 32
     }
   }
 }

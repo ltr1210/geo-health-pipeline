@@ -1,0 +1,54 @@
+{
+ "corpus": "v2",
+ "question_first": true,
+ "rule": "every question: first-stage retrieval over the whole corpus (hybrid); pool = train-split passages in its top 200; passes retrieval = among the 100 reranker candidates; 1 passage(s) per question drawn uniformly, each passage once; no reranker in the choice",
+ "config": "configs/mac_mps.json",
+ "retriever": "hybrid",
+ "retriever_options": {
+  "branch_k": 50,
+  "rrf_k": 60,
+  "sparse_weight": 1.0,
+  "dense_weight": 1.0,
+  "dense_options": {
+   "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+   "device": "auto",
+   "max_length": 256,
+   "batch_size": 32
+  }
+ },
+ "embedding": {
+  "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+  "requested_revision": "main",
+  "resolved_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "device": "cpu",
+  "max_length": 256,
+  "batch_size": 32,
+  "pooling": "attention-masked mean",
+  "similarity": "cosine",
+  "truncation": "right"
+ },
+ "passage_words": 500,
+ "corpus_file": "work/corpus_all.jsonl",
+ "corpus_passages": 111787,
+ "questions": 1000,
+ "pool_k": 200,
+ "pass_k": 100,
+ "per_question": 1,
+ "seed": "tap-v2",
+ "excluded": 95,
+ "documents": 1000,
+ "questions_short": [],
+ "pool_size_median": 30.0,
+ "pool_size_min": 9,
+ "pool_pairs": 29849,
+ "pool_passages": 8160,
+ "passing_before": 527,
+ "pool_rank_bands": {
+  "1-10": 59,
+  "101-200": 472,
+  "11-50": 200,
+  "51-100": 269
+ },
+ "topics": 100,
+ "seconds": 1045
+}

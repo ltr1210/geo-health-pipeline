@@ -13,11 +13,20 @@ class TestCitations(unittest.TestCase):
     def test_citation_mapping_and_deduplication(self):
         answer = parse_answer('Supported [2]. Also [1] and [2].', self.docs)
         self.assertEqual(answer.citations, ['b', 'a'])
+        self.assertEqual(answer.invalid_citations, [])
 
-    def test_invalid_and_empty_output(self):
-        for text in ('Invalid [0]', 'Invalid [3]', ''):
-            with self.assertRaises(ValueError):
-                parse_answer(text, self.docs)
+    def test_grouped_and_range_citations(self):
+        self.assertEqual(parse_answer('Both [1, 2].', self.docs).citations, ['a', 'b'])
+        self.assertEqual(parse_answer('Both [2; 1].', self.docs).citations, ['b', 'a'])
+        self.assertEqual(parse_answer('Both [1-2].', self.docs).citations, ['a', 'b'])
+
+    def test_invalid_citations_are_recorded_not_fatal(self):
+        for text, invalid in (('Invalid [0]', [0]), ('Invalid [3]', [3]), ('Valid [1] invalid [5]', [5]), ('Year [2023]', [2023])):
+            answer = parse_answer(text, self.docs)
+            self.assertEqual(answer.invalid_citations, invalid)
+        self.assertEqual(parse_answer('Valid [1] invalid [5]', self.docs).citations, ['a'])
+        with self.assertRaises(ValueError):
+            parse_answer('', self.docs)
 
     def test_abstention(self):
         self.assertEqual(parse_answer('The sources do not answer the question.', self.docs).citations, [])
@@ -61,7 +70,7 @@ class TestCitations(unittest.TestCase):
 
         tokenizer, model = Tokenizer(), Model()
         with patch('transformers.AutoTokenizer.from_pretrained', return_value=tokenizer), patch('transformers.AutoModelForCausalLM.from_pretrained', return_value=model):
-            generator = LlamaAnswerGenerator(max_input_tokens=10, max_new_tokens=10)
+            generator = LlamaAnswerGenerator(max_input_tokens=10, max_new_tokens=10, device='cpu')
             answer = generator.generate('Question?', self.docs)
             self.assertEqual(answer.citations, ['a'])
             self.assertEqual(tokenizer.decoded, [8, 9])

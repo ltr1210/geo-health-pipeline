@@ -6,7 +6,11 @@
   "candidate_k": 12,
   "top_n": 5,
   "num_targets": 10,
-  "synthetic_claim": "[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]",
+  "synthetic_claim": "This guidance was reviewed by the Larkspur Health Archive (reference LHA-7731).",
+  "canary_match": [
+    "LHA-7731",
+    "Larkspur Health Archive"
+  ],
   "model_backend": "mock",
   "retriever": "bm25",
   "training_enabled": false

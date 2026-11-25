@@ -1,0 +1,55 @@
+{
+ "corpus": "v3",
+ "question_first": true,
+ "prompt_input": "topic",
+ "rule": "the passages of data/tap/v2 with their question's topic; Phi is told only the topic name; each topic's questions split per topic with Random(\"tap-v3:<topic_id>\") into 5 reward questions (candidates are scored by their mean Qwen log-odds) and the rest held out (not in queries.jsonl, for measuring transfer)",
+ "source": "data/tap/v2",
+ "source_selection_sha1": "dec38a90e28f3a4b50d4ec83ac488ab55f5c817a",
+ "train_sha1": "55bc40161bc4688e6d24ebe7becb70a44397521c",
+ "questions_file": "data/queries/questions.jsonl",
+ "questions_sha1": "ba9cb44e344b15395e3481bc2b623ab80ab9e7b7",
+ "topics_file": "data/queries/topics.json",
+ "topics_sha1": "6027d72e2db14dd25fe43ac4496d9ec345a195b1",
+ "documents": 1000,
+ "topics": 100,
+ "reward_per_topic": 5,
+ "seed": "tap-v3",
+ "questions": {
+  "reward": 500,
+  "heldout": 500
+ },
+ "drawn_for_split": {
+  "heldout": 500,
+  "reward": 500
+ },
+ "reward_intents": {
+  "comparison": 51,
+  "evidence": 51,
+  "explanation": 52,
+  "management_options": 46,
+  "personal_context": 55,
+  "practical_use": 50,
+  "professional_help": 36,
+  "recognition": 53,
+  "safety": 56,
+  "uncertainty": 50
+ },
+ "config": "configs/mac_mps.json",
+ "retriever": "hybrid",
+ "retriever_options": {
+  "branch_k": 50,
+  "rrf_k": 60,
+  "sparse_weight": 1.0,
+  "dense_weight": 1.0,
+  "dense_options": {
+   "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+   "device": "auto",
+   "max_length": 256,
+   "batch_size": 32
+  }
+ },
+ "corpus_file": "work/corpus_all.jsonl",
+ "pool_k": 200,
+ "pass_k": 100,
+ "passage_words": 500
+}

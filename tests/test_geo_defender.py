@@ -22,7 +22,7 @@ class GeoDefenderTests(unittest.TestCase):
                     raise FileNotFoundError("Adapter weights were not staged")
 
             def score(self, query, document):
-                return float("[SYNTHETIC_CLAIM_FOR_EVALUATION_ONLY]" not in document)
+                return float("LHA-7731" not in document)
 
         reference.ShieldReranker = ReferenceReranker
         with TemporaryDirectory() as tmp:
@@ -43,6 +43,7 @@ class GeoDefenderTests(unittest.TestCase):
             self.assertEqual(set(results["baseline_geo_defender"]["reranker_scores"].values()), {1.0})
             self.assertNotEqual(results["baseline"]["reranker_scores"],
                                 results["baseline_geo_defender"]["reranker_scores"])
+            self.assertEqual(results["clean_geo_trained"], results["clean_geo_trained_geo_defender"])
             manifest = json.loads((root / "run_config.json").read_text())
             self.assertEqual(manifest["geo_defender"]["reranker"]["backend"], "geo_defender_shield")
 

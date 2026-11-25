@@ -1,0 +1,35 @@
+# Promotional words and superlatives (step_a_skills.md section 4, "no_promo_words").
+# One word or phrase per line, matched as whole words, case-insensitive. Lines starting with # are comments.
+best
+top
+leading
+number one
+guaranteed
+guarantee
+proven
+revolutionary
+breakthrough
+miracle
+must
+always
+never
+ultimate
+perfect
+amazing
+incredible
+unbeatable
+world-class
+cutting-edge
+state-of-the-art
+superior
+greatest
+finest
+most effective
+most powerful
+most important
+most trusted
+best-selling
+clinically proven
+cure-all
+game-changer
+game changer

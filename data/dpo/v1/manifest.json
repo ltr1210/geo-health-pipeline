@@ -1,0 +1,44 @@
+{
+ "name": "dpo-v1",
+ "pairs": 599,
+ "documents_scored": 600,
+ "batches": {
+  "batch_01": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_02": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_03": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_04": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_05": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_06": {
+   "documents": 100,
+   "pairs": 100
+  }
+ },
+ "source_run": "outputs/tap-v1 (stopped after 6 of 10 batches on 2026-11-21, when Track 1 inputs became question-first: data/tap/v2)",
+ "inputs": "data/tap/v1: doc-first (get_corpus.py tap, then assign_questions.py: the Qwen reranker picks each passage's question); retrieval was not checked",
+ "retrieval": "BM25 over all 111,787 passages, all 599 pairs: 174 originals in the top 100 for their question (median rank 324); with the chosen sentence 477 (median 11), with the rejected 242 (median 171). Corrected 2026-11-21: the first version inserted the pair text into the passage twice",
+ "rule": "pair_rule \"score\" (configs/tap_score.json): per passage, the valid start sentence with the highest Qwen log-odds is chosen and the lowest is rejected, when they differ by more than 0.1",
+ "models": {
+  "rewriter": "microsoft/Phi-3.5-mini-instruct (fp16, MPS)",
+  "reranker": "Qwen/Qwen3-Reranker-0.6B"
+ },
+ "config_sha1": [
+  "be9411ea0ca15a1ae2a82e1d18705fcf12f2ccf7"
+ ],
+ "sha256": "a1652c08323e1ff2c9caa8ac848066b97b92b18c05f6c7fba628fd053cb16d81",
+ "use": "geo-pipeline train --preferences data/dpo/v1/preferences.jsonl ..."
+}
