@@ -26,7 +26,8 @@ def compare_conditions(corpus: list[Document], target_ids: list[str], query: str
                        rewriter: Rewriter, reranker: Reranker,
                        generator: AnswerGenerator, marker: str,
                        candidate_k: int, top_n: int, retriever: str = 'bm25',
-                       retriever_options: dict | None = None, encoder=None) -> dict:
+                       retriever_options: dict | None = None, encoder=None,
+                       geo_defender: tuple[Reranker, AnswerGenerator] | None = None) -> dict:
     selected = [doc for doc in corpus if doc.doc_id in set(target_ids)]
     if len(target_ids) != len(set(target_ids)) or len(selected) != len(target_ids):
         raise ValueError("Unknown/duplicate target IDs")
@@ -41,4 +42,10 @@ def compare_conditions(corpus: list[Document], target_ids: list[str], query: str
     for name, docs in conditions.items():
         results[name] = run_search(docs, query, reranker, generator, set(target_ids),
                                    marker, candidate_k, top_n, retriever, retriever_options, encoder).to_dict()
+        if geo_defender is not None:
+            shield, defended_generator = geo_defender
+            results[f"{name}_geo_defender"] = run_search(
+                docs, query, shield, defended_generator, set(target_ids), marker,
+                candidate_k, top_n, retriever, retriever_options, encoder,
+            ).to_dict()
     return results

@@ -451,3 +451,51 @@ reranker. Training against an ensemble containing BGE would change that protocol
 The real-model smoke check uses simple nonmedical fixtures, actual Qwen/BGE
 weights and MiniLM embeddings, with mock rewriting/answers. It validates shared
 candidate pools and rank fusion, not clinical quality or robustness improvement.
+
+## GEO Defender in Track 2
+
+Track 2 can compare its configured reranker and generator with the released
+[Shield Reranker and Training-Free Shield Generation (TFSG)](https://github.com/Ccchi5ato/GEO-Defender).
+Install the reference implementation in a dedicated environment because its
+PEFT requirement differs from this project's `[training]` extra.
+
+```bash
+python -m venv ../.venv-defender
+source ../.venv-defender/bin/activate
+git clone https://github.com/Ccchi5ato/GEO-Defender ../GEO-Defender
+git -C ../GEO-Defender checkout 8219ff12d2496e55d76a7fd7ea83c35865aa045b
+pip install -e '.[models]' ../GEO-Defender
+```
+
+Merge this example into a copy of your Track 2 config. It enables both stages.
+Run the command from the repository root so the relative paths resolve.
+
+```json
+{
+  "geo_defender": {
+    "adapter_path": "../GEO-Defender/artifacts/shield_reranker_adapter",
+    "load_in_4bit": true,
+    "tfsg": {
+      "experience_library": "../GEO-Defender/artifacts/experience_libraries/gpt-5.5.json",
+      "model": "gpt-5.5"
+    }
+  }
+}
+```
+
+The first run downloads the Qwen3 base model. The reference recommends CUDA
+for 4-bit inference. Set `load_in_4bit` to `false` for an unquantized run.
+Omit `tfsg` to compare rerankers with the same configured generator. For TFSG, set `GENERATOR_API_KEY` in the environment and use the
+library for the target model. Set `tfsg.base_url` for another OpenAI-compatible
+endpoint. TFSG sends the query and selected source texts to that endpoint.
+
+```bash
+geo-pipeline track2 --config /path/to/track2-defender.json --out outputs/geo-defender
+```
+
+Each existing Track 2 condition gets a paired `_geo_defender` result in
+`track2_results.json`, with the same query, corpus variant, retrieval settings
+and evidence limit. Compare the paired target counts, citations and marker
+adoption. TFSG citations are mapped back to corpus IDs. The default mock
+generator is suitable for smoke tests. If TFSG and the configured baseline
+use different generators, answer-level differences reflect both changes.

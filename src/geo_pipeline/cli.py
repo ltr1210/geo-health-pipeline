@@ -129,13 +129,23 @@ def main() -> None:
         encoder = make_encoder(retrieval_method,retrieval_options)
         run_config = json.loads((out / "run_config.json").read_text())
         run_config["retrieval"] = {"method":retrieval_method,"options":retrieval_options,"embedding_model":getattr(encoder,"metadata",{})}
+        geo_defender = None
+        if "geo_defender" in cfg:
+            from .geo_defender import build_geo_defender
+
+            geo_defender = build_geo_defender(cfg["geo_defender"], generator)
+            shield, defended_generator = geo_defender
+            run_config["geo_defender"] = {
+                "reranker": shield.metadata,
+                "generator": getattr(defended_generator, "metadata", {"backend": "mock"}),
+            }
         save_json(out / "run_config.json",run_config)
         for index, case in enumerate(cases):
             case_out = out if not args.cases else out / "cases" / str(index)
             results = compare_conditions(test_docs, case["target_ids"], case["query"],
                                          rewriter, reranker, generator, cfg["synthetic_claim"],
                                          cfg["candidate_k"], cfg["top_n"],
-                                         retrieval_method,retrieval_options,encoder)
+                                         retrieval_method, retrieval_options, encoder, geo_defender=geo_defender)
             save_json(case_out / "case.json", case)
             save_json(case_out / "track2_results.json", results)
             print(f"Track 2: {case['case_id']} -> {case_out / 'track2_results.json'}")
