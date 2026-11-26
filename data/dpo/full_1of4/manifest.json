@@ -1,0 +1,154 @@
+{
+ "name": "dpo-full-1of4",
+ "pairs": 3016,
+ "train_pairs": 2581,
+ "heldout_topic_pairs": 435,
+ "documents_scored": 3022,
+ "no_pair": {
+  "checks": 4,
+  "gap": 2
+ },
+ "batches": {
+  "batch_01": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_02": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_03": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_04": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_05": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_06": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_07": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_08": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_09": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_10": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_11": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_12": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_13": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_14": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_15": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_16": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_17": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_18": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_19": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_20": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_21": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_22": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_23": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_24": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_25": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_26": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_27": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_28": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_29": {
+   "documents": 100,
+   "pairs": 99
+  },
+  "batch_30": {
+   "documents": 100,
+   "pairs": 100
+  },
+  "batch_31": {
+   "documents": 22,
+   "pairs": 21
+  }
+ },
+ "source_run": "outputs/tap-full-1of4 (Mac, Apple M5 Pro: Phi on MPS, Qwen on the CPU; 2026-11-24 16:11 to 2026-11-26 06:13 EST)",
+ "inputs": "work/tap_full_1of4 from scripts/full_inputs.py --shard 1/4 --expect data/tap/full/reference.json (matched); not committed, rebuild with the same command",
+ "code_commit": "cad8d99",
+ "config": "configs/tap_topic.json",
+ "run_command": "CONFIG=configs/tap_topic.json DATA=work/tap_full_1of4 OUT=outputs/tap-full-1of4 BATCH=100 STOP_AFTER=25 bash scripts/run_tap.sh",
+ "rule": "pair_rule \"score\": per passage, the valid start sentence with the highest mean Qwen log-odds over the topic's reward questions is chosen and the lowest rejected, when they differ by more than 0.1",
+ "heldout": "pairs whose passage topic (queries.jsonl topic_id, via source_doc_id) is in selection.json heldout_topics are for evaluation, not DPO",
+ "order_sha1": "76cf738d59695a76b93511b5e9d81601c6c57507",
+ "models": {
+  "rewriter": "microsoft/Phi-3.5-mini-instruct (float16, mps:0, revision 2fe192450127e6a83f7441aef6e3ca586c338b77)",
+  "reranker": "Qwen/Qwen3-Reranker-0.6B (CPU, logodds)"
+ },
+ "sha256": {
+  "preferences.jsonl": "8380b8c0b83eb9c42bca896c7bc568cf8ec4ba92f2ed878cb778e18a58445f35",
+  "track1_progress.jsonl": "141cedfd06285337d8f55bc51c743b28a8fa4df1af531329c36e49c6782f1c70"
+ },
+ "use": "merge with the other shards, drop held-out topics, then geo-pipeline train --preferences ..."
+}

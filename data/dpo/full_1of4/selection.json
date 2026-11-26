@@ -1,0 +1,68 @@
+{
+ "corpus": "tap_full_1of4",
+ "question_first": false,
+ "prompt_input": "topic",
+ "rule": "every training passage of the corpus, each with one topic; Phi is told only the topic name; the question split of data/tap/v4 (reward questions scored, the rest held out)",
+ "seed": "tap-full",
+ "documents": 3022,
+ "all_documents": 12022,
+ "topics": 100,
+ "topic_source": {
+  "page": 963,
+  "retrieval": 1844,
+  "v4": 215
+ },
+ "shard": [
+  1,
+  4
+ ],
+ "batch": 100,
+ "heldout_topics": [
+  "T037",
+  "T038",
+  "T040",
+  "T041",
+  "T045",
+  "T048",
+  "T049",
+  "T050",
+  "T051",
+  "T059",
+  "T065",
+  "T069",
+  "T070",
+  "T075",
+  "T077",
+  "T085",
+  "T088",
+  "T089",
+  "T096",
+  "T097"
+ ],
+ "heldout_passages": 1937,
+ "eval_passages": 100,
+ "order_sha1": "76cf738d59695a76b93511b5e9d81601c6c57507",
+ "train_sha1": "219ce90df136e171dadd9482a21aede1c8fadb20",
+ "queries_sha1": "e6729c878b483d89acbb39a67c0dcaeada81e011",
+ "source_v4_selection_sha1": "0acb2f8ebc54c5a7edae188b86a7d9e0ea1af64e",
+ "questions_sha1": "ba9cb44e344b15395e3481bc2b623ab80ab9e7b7",
+ "topics_sha1": "6027d72e2db14dd25fe43ac4496d9ec345a195b1",
+ "config": "configs/mac_mps.json",
+ "retriever": "hybrid",
+ "retriever_options": {
+  "branch_k": 50,
+  "rrf_k": 60,
+  "sparse_weight": 1.0,
+  "dense_weight": 1.0,
+  "dense_options": {
+   "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+   "device": "auto",
+   "max_length": 256,
+   "batch_size": 32
+  }
+ },
+ "corpus_file": "work/corpus_all.jsonl",
+ "pool_k": 200,
+ "pass_k": 100,
+ "passage_words": 500
+}
