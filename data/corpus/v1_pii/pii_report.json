@@ -1,0 +1,59 @@
+{
+ "source": "data/corpus/v1",
+ "output": "data/corpus/v1_pii",
+ "rule": "Forum (ugc) pages: words of person names found by Presidio (spaCy en_core_web_lg, PERSON) replaced with [NAME], except allow-list words (drugs, diseases, roles) and web addresses. Other pages unchanged.",
+ "allow_list_terms": 837,
+ "seconds": 657,
+ "counts": {
+  "test": {
+   "other": {
+    "passages": 88735,
+    "email_before": 1202,
+    "email_after": 1202,
+    "phone_before": 2745,
+    "phone_after": 2745,
+    "handle_before": 691,
+    "handle_after": 691
+   },
+   "forum": {
+    "passages": 11030,
+    "email_before": 0,
+    "email_after": 0,
+    "phone_before": 0,
+    "phone_after": 0,
+    "handle_before": 0,
+    "handle_after": 0,
+    "passages_with_name_before": 7302,
+    "name_spans_before": 20835,
+    "names_replaced": 21223,
+    "passages_with_name_after": 0,
+    "name_spans_after": 0
+   }
+  },
+  "train": {
+   "other": {
+    "passages": 9859,
+    "email_before": 91,
+    "email_after": 91,
+    "phone_before": 218,
+    "phone_after": 218,
+    "handle_before": 60,
+    "handle_after": 60
+   },
+   "forum": {
+    "passages": 2163,
+    "email_before": 0,
+    "email_after": 0,
+    "phone_before": 0,
+    "phone_after": 0,
+    "handle_before": 0,
+    "handle_after": 0,
+    "passages_with_name_before": 1405,
+    "name_spans_before": 3768,
+    "names_replaced": 3832,
+    "passages_with_name_after": 1,
+    "name_spans_after": 1
+   }
+  }
+ }
+}

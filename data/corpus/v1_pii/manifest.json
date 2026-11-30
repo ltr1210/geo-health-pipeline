@@ -1,0 +1,908 @@
+{
+ "name": "geo-health-passages",
+ "version": "v1_pii",
+ "created_at": "2026-11-30T02:40:38Z",
+ "documents": 111787,
+ "inputs": [
+  {
+   "file": "docs.jsonl",
+   "rows": 159921,
+   "sha256": "aeec500096d3bdfc4d9f0e412f5bd71333ccb3995a659d07742d98b098cb8543"
+  },
+  {
+   "file": "medlineplus_xml_docs.jsonl",
+   "rows": 1013,
+   "sha256": "95615f94e96260422a05a4239cb59816375f276444d73e0cfb5bef06d3b7db56"
+  }
+ ],
+ "parameters": {
+  "version": null,
+  "passage_words": 500,
+  "train_fraction": 0.2,
+  "min_train_per_topic": 10,
+  "near_dup": 0.9,
+  "ugc": "mask",
+  "keep_off_topic": false,
+  "min_words": 150,
+  "shard_mb": 45.0,
+  "seed": "geo-health-v1"
+ },
+ "steps": {
+  "read": {
+   "rows": 160934,
+   "unique_doc_ids": 160584,
+   "duplicate_doc_id_rows": 350
+  },
+  "not_articles": {
+   "removed": 1888,
+   "by_reason": {
+    "title: sign-in, search, error or listing page": 70,
+    "staff profile page": 1815,
+    "bot or JavaScript wall": 3
+   },
+   "kept": 158696
+  },
+  "topics": {
+   "shared_aliases_ignored": [
+    "blood pressure",
+    "familial combined hyperlipidemia",
+    "healthy sleep",
+    "hyperlipidemia",
+    "inflammatory bowel disease",
+    "insulin resistance syndrome",
+    "medicinal herbs",
+    "metabolic syndrome x",
+    "orthostatic hypotension",
+    "shy-drager syndrome",
+    "syndrome x (metabolic)",
+    "teas, herbal",
+    "teas, medicinal",
+    "vascular headache"
+   ],
+   "off_topic_removed": 38007,
+   "kept": 120689,
+   "topic_from": {
+    "title": 57066,
+    "text": 54322,
+    "url": 8923,
+    "null": 378
+   }
+  },
+  "boilerplate": {
+   "hosts_with_boilerplate": 105,
+   "lines_removed": 135198,
+   "repeated_title_lines_removed": 13869,
+   "too_short_after_removal": 4,
+   "kept": 120685,
+   "examples_by_host": {
+    "education.psychiatry.org": [
+     "Target Audience",
+     "How to Earn Credit",
+     "Continuing Education Credit",
+     "Accessibility for Participants with Disabilities",
+     "Technical Requirements",
+     "Optimal System Configuration:"
+    ],
+    "join.asthmaandlung.org.uk": [
+     "Thank you to my Sponsors",
+     "£10.50",
+     "£20",
+     "£21",
+     "£10",
+     "£15.75"
+    ],
+    "biolincc.nhlbi.nih.gov": [
+     "Studies:",
+     "Abstract",
+     "NHLBI Division",
+     "Study Documents",
+     "Objectives",
+     "Study Type"
+    ],
+    "education.aaaai.org": [
+     "Available Credit",
+     "Target Audience",
+     "Summary",
+     "Learning Objectives",
+     "Accreditation Statement",
+     "Designation Statement"
+    ],
+    "legionathletics.com": [
+     "Scientific References +",
+     "So that means you can say \"yes\" now and decide later.",
+     "Simply let us know, and you'll get a full refund, no questions asked. And you don't even need to return anything.",
+     "Shop and add items to your cart as normal!",
+     "Many companies use shipping and handling fees to increase their profit margins, but here at Legion, we hate profits, so our shipping is free!",
+     "First, our research associates provide our editorial team with accurate, up-to-date, proven scientific evidence."
+    ],
+    "learning.aad.org": [
+     "On-Demand",
+     "Availability:",
+     "Summary",
+     "Recommended",
+     "Credit Offered:",
+     "1 CME Credit"
+    ],
+    "www.transparentlabs.com": [
+     "Frequently Asked Questions",
+     "Which Transparent Labs supplements stack well together?",
+     "What’s the difference between Bulk and Lean pre-workouts?",
+     "Which Transparent Labs supplements are best for beginners?",
+     "What makes Transparent Labs supplements different from other brands?",
+     "Are Transparent Labs' best-selling supplements third-party tested?"
+    ],
+    "skinsight.com": [
+     "Not sure what to look for?",
+     "Try our new Rash and Skin Condition Finder",
+     "References",
+     "Signs & Symptoms",
+     "Who's At Risk?",
+     "Self-Care Guidelines"
+    ],
+    "www.rxlist.com": [
+     "HOW SUPPLIED",
+     "Contraindications",
+     "Cautions",
+     "Short-Term Effects",
+     "Long-Term Effects",
+     "Pregnancy and Lactation"
+    ],
+    "www.ucsfhealth.org": [
+     "References",
+     "Definition",
+     "Alternative Names",
+     "How the Test is Performed",
+     "Why the Test is Performed",
+     "What Abnormal Results Mean"
+    ],
+    "shop.bhf.org.uk": [
+     "Please note: BHF are currently unable to ship orders to Jersey, Guernsey or Isle of Man.",
+     "48-hour tracked UK delivery - £3.99, free delivery when you spend over £40 (excluding donations).",
+     "Delivery information",
+     "Returns information",
+     "For more information, see our delivery and returns.",
+     "To return your item(s) please fill in our returns form or get in touch with our team on 01254 277856 (Monday-Friday, 9am-5pm)."
+    ],
+    "www.medlineplus.gov": [
+     "References",
+     "Causes",
+     "Alternative Names",
+     "Additional Information & Resources",
+     "When to Contact a Medical Professional",
+     "Description"
+    ],
+    "www.radiologyinfo.org": [
+     "Risks",
+     "What are the benefits vs. risks?",
+     "Benefits",
+     "What are some common uses of the procedure?",
+     "Who interprets the results and how do I get them?",
+     "How is the procedure performed?"
+    ],
+    "patient.info": [
+     "At a glance",
+     "Key takeaways",
+     "Common questions",
+     "What is this study about?",
+     "Who may be eligible?",
+     "Could this study suit you?"
+    ],
+    "research.patient.info": [
+     "What is this study about?",
+     "Who may be eligible?",
+     "Key takeaways",
+     "Could this study suit you?",
+     "At a glance",
+     "What does participation involve?"
+    ],
+    "www.healthdirect.gov.au": [
+     "Source: ARTG",
+     "Data sources",
+     "Reporting side effects",
+     "Disclaimer",
+     "Key facts",
+     "You can report side effects to your doctor, or directly at Report an adverse event or safety problem (Opens in new tab)"
+    ],
+    "www.nccih.nih.gov": [
+     "This publication is not copyrighted and is in the public domain. Duplication is encouraged.",
+     "Toll-free in the U.S.: 1-888-644-6226",
+     "NCCIH Clearinghouse",
+     "Email: info@nccih.nih.gov (link sends email)",
+     "Website: https://www.nccih.nih.gov",
+     "Telecommunications relay service (TRS): 7-1-1"
+    ],
+    "www.asds.net": [
+     "Medical Spa Safety Act",
+     "SUNucate",
+     "Opportunities for Improvement",
+     "Legislative History",
+     "Current Law",
+     "Sources"
+    ],
+    "education.acaai.org": [
+     "Target Audience",
+     "Learning Objectives",
+     "Course summary",
+     "Available Credit",
+     "Designation",
+     "Accreditation"
+    ],
+    "www.healthgrades.com": [
+     "Providers",
+     "Overview",
+     "Reviews",
+     "How would you review this office?",
+     "Common Questions and Answers",
+     "Frequently Asked Questions"
+    ],
+    "www.pennmedicine.org": [
+     "References",
+     "Version Info",
+     "Definition",
+     "Causes",
+     "When to Contact a Medical Professional",
+     "Symptoms"
+    ],
+    "www.research.va.gov": [
+     "An official website of the United States government",
+     "The .gov means it's official.",
+     "Federal government websites often end in .gov or .mil. Before sharing sensitive information, make sure you're on a federal government site.",
+     "VA Research Currents archives || Sign up for VA Research updates",
+     "VA Research Communications",
+     "ORD Home »"
+    ],
+    "www.hsrd.research.va.gov": [
+     "Abstract",
+     ":",
+     "Search | Search by Center | Search by Source | Keywords in Title",
+     "HSR Citation Abstract",
+     "Search Dimensions for VA for this citation",
+     "BACKGROUND:"
+    ],
+    "www.orthoinfo.org": [
+     "Treatment",
+     "Doctor Examination",
+     "Symptoms",
+     "Cause",
+     "Anatomy",
+     "Nonsurgical Treatment"
+    ],
+    "www.healthlinkbc.ca": [
+     "Credits",
+     "Author: Healthwise Staff",
+     "Medical Review:",
+     "Adam Husney MD - Family Medicine",
+     "Overview",
+     "Kathleen Romito MD - Family Medicine"
+    ]
+   }
+  },
+  "exact_duplicates": {
+   "removed": 7835,
+   "kept": 112850
+  },
+  "near_duplicates": {
+   "threshold": 0.9,
+   "removed": 1063,
+   "kept": 111787,
+   "clusters_with_copies": 870
+  },
+  "ugc_privacy": {
+   "mode": "mask",
+   "pages_masked": 199,
+   "strings_masked": 264
+  },
+  "split": {
+   "train_fraction_of_title_or_url_topics": 0.2,
+   "min_train_per_topic": 10,
+   "train": 12022,
+   "test": 99765
+  }
+ },
+ "groups": {
+  "commercial_publisher": 40173,
+  "gov": 9829,
+  "supplement_wellness": 12336,
+  "medlineplus_linked": 15683,
+  "ugc": 13193,
+  "academic_nonprofit": 18801,
+  "seed": 1772
+ },
+ "topics": {
+  "T001": {
+   "name": "Fatigue",
+   "test": 3395,
+   "train": 171
+  },
+  "T002": {
+   "name": "Insomnia",
+   "test": 1042,
+   "train": 140
+  },
+  "T003": {
+   "name": "Obstructive sleep apnea",
+   "test": 842,
+   "train": 117
+  },
+  "T004": {
+   "name": "Sleep deprivation",
+   "test": 191,
+   "train": 15
+  },
+  "T005": {
+   "name": "Circadian rhythm sleep disorders",
+   "test": 167,
+   "train": 11
+  },
+  "T006": {
+   "name": "Restless legs syndrome",
+   "test": 326,
+   "train": 65
+  },
+  "T007": {
+   "name": "Narcolepsy",
+   "test": 247,
+   "train": 53
+  },
+  "T008": {
+   "name": "Sleep hygiene",
+   "test": 422,
+   "train": 47
+  },
+  "T009": {
+   "name": "Shift work sleep disorder",
+   "test": 55,
+   "train": 10
+  },
+  "T010": {
+   "name": "Jet lag",
+   "test": 66,
+   "train": 10
+  },
+  "T011": {
+   "name": "Gastroesophageal reflux disease",
+   "test": 1570,
+   "train": 225
+  },
+  "T012": {
+   "name": "Irritable bowel syndrome",
+   "test": 904,
+   "train": 159
+  },
+  "T013": {
+   "name": "Indigestion",
+   "test": 446,
+   "train": 52
+  },
+  "T014": {
+   "name": "Constipation",
+   "test": 1231,
+   "train": 175
+  },
+  "T015": {
+   "name": "Bloating",
+   "test": 831,
+   "train": 120
+  },
+  "T016": {
+   "name": "Diarrhea",
+   "test": 1688,
+   "train": 150
+  },
+  "T017": {
+   "name": "Lactose intolerance",
+   "test": 113,
+   "train": 24
+  },
+  "T018": {
+   "name": "Celiac disease",
+   "test": 999,
+   "train": 217
+  },
+  "T019": {
+   "name": "Crohn's disease",
+   "test": 397,
+   "train": 64
+  },
+  "T020": {
+   "name": "Ulcerative colitis",
+   "test": 1173,
+   "train": 174
+  },
+  "T021": {
+   "name": "Obesity",
+   "test": 3042,
+   "train": 293
+  },
+  "T022": {
+   "name": "Weight management",
+   "test": 4041,
+   "train": 540
+  },
+  "T023": {
+   "name": "Type 2 diabetes",
+   "test": 1521,
+   "train": 181
+  },
+  "T024": {
+   "name": "Prediabetes",
+   "test": 187,
+   "train": 35
+  },
+  "T025": {
+   "name": "Insulin resistance",
+   "test": 198,
+   "train": 22
+  },
+  "T026": {
+   "name": "Metabolic syndrome",
+   "test": 126,
+   "train": 21
+  },
+  "T027": {
+   "name": "Fatty liver disease",
+   "test": 400,
+   "train": 69
+  },
+  "T028": {
+   "name": "Hypothyroidism",
+   "test": 835,
+   "train": 83
+  },
+  "T029": {
+   "name": "Hyperthyroidism",
+   "test": 591,
+   "train": 71
+  },
+  "T030": {
+   "name": "Gestational diabetes",
+   "test": 256,
+   "train": 40
+  },
+  "T031": {
+   "name": "High blood pressure",
+   "test": 3231,
+   "train": 265
+  },
+  "T032": {
+   "name": "High cholesterol",
+   "test": 2140,
+   "train": 256
+  },
+  "T033": {
+   "name": "High triglycerides",
+   "test": 158,
+   "train": 29
+  },
+  "T034": {
+   "name": "Atrial fibrillation",
+   "test": 668,
+   "train": 122
+  },
+  "T035": {
+   "name": "Coronary heart disease",
+   "test": 603,
+   "train": 72
+  },
+  "T036": {
+   "name": "Heart failure",
+   "test": 1305,
+   "train": 167
+  },
+  "T037": {
+   "name": "Peripheral artery disease",
+   "test": 618,
+   "train": 59
+  },
+  "T038": {
+   "name": "Deep vein thrombosis",
+   "test": 810,
+   "train": 62
+  },
+  "T039": {
+   "name": "Low blood pressure",
+   "test": 329,
+   "train": 32
+  },
+  "T040": {
+   "name": "Postural orthostatic tachycardia syndrome",
+   "test": 296,
+   "train": 47
+  },
+  "T041": {
+   "name": "Knee osteoarthritis",
+   "test": 1209,
+   "train": 175
+  },
+  "T042": {
+   "name": "Rheumatoid arthritis",
+   "test": 1141,
+   "train": 173
+  },
+  "T043": {
+   "name": "Low back pain",
+   "test": 1314,
+   "train": 186
+  },
+  "T044": {
+   "name": "Neck pain",
+   "test": 507,
+   "train": 75
+  },
+  "T045": {
+   "name": "Osteoporosis",
+   "test": 1111,
+   "train": 177
+  },
+  "T046": {
+   "name": "Gout",
+   "test": 422,
+   "train": 77
+  },
+  "T047": {
+   "name": "Fibromyalgia",
+   "test": 616,
+   "train": 106
+  },
+  "T048": {
+   "name": "Tendinitis",
+   "test": 305,
+   "train": 40
+  },
+  "T049": {
+   "name": "Plantar fasciitis",
+   "test": 238,
+   "train": 35
+  },
+  "T050": {
+   "name": "Muscle atrophy",
+   "test": 367,
+   "train": 57
+  },
+  "T051": {
+   "name": "Acne",
+   "test": 1296,
+   "train": 187
+  },
+  "T052": {
+   "name": "Atopic dermatitis",
+   "test": 1490,
+   "train": 244
+  },
+  "T053": {
+   "name": "Psoriasis",
+   "test": 1263,
+   "train": 241
+  },
+  "T054": {
+   "name": "Rosacea",
+   "test": 504,
+   "train": 81
+  },
+  "T055": {
+   "name": "Dry skin",
+   "test": 763,
+   "train": 129
+  },
+  "T056": {
+   "name": "Hair loss",
+   "test": 948,
+   "train": 174
+  },
+  "T057": {
+   "name": "Dandruff",
+   "test": 170,
+   "train": 27
+  },
+  "T058": {
+   "name": "Sun protection",
+   "test": 1552,
+   "train": 147
+  },
+  "T059": {
+   "name": "Hyperpigmentation",
+   "test": 79,
+   "train": 10
+  },
+  "T060": {
+   "name": "Hives",
+   "test": 667,
+   "train": 99
+  },
+  "T061": {
+   "name": "Asthma",
+   "test": 3206,
+   "train": 387
+  },
+  "T062": {
+   "name": "Chronic obstructive pulmonary disease",
+   "test": 1053,
+   "train": 175
+  },
+  "T063": {
+   "name": "Allergic rhinitis",
+   "test": 460,
+   "train": 59
+  },
+  "T064": {
+   "name": "Chronic sinusitis",
+   "test": 296,
+   "train": 45
+  },
+  "T065": {
+   "name": "Food allergy",
+   "test": 1133,
+   "train": 111
+  },
+  "T066": {
+   "name": "Chronic cough",
+   "test": 1435,
+   "train": 152
+  },
+  "T067": {
+   "name": "Long COVID",
+   "test": 367,
+   "train": 74
+  },
+  "T068": {
+   "name": "Acute bronchitis",
+   "test": 151,
+   "train": 29
+  },
+  "T069": {
+   "name": "Common cold",
+   "test": 153,
+   "train": 14
+  },
+  "T070": {
+   "name": "Anaphylaxis",
+   "test": 253,
+   "train": 28
+  },
+  "T071": {
+   "name": "Generalized anxiety disorder",
+   "test": 4408,
+   "train": 412
+  },
+  "T072": {
+   "name": "Depression",
+   "test": 3305,
+   "train": 422
+  },
+  "T073": {
+   "name": "Stress management",
+   "test": 472,
+   "train": 47
+  },
+  "T074": {
+   "name": "Burnout",
+   "test": 383,
+   "train": 45
+  },
+  "T075": {
+   "name": "Online psychotherapy",
+   "test": 811,
+   "train": 106
+  },
+  "T076": {
+   "name": "Adult ADHD",
+   "test": 5802,
+   "train": 347
+  },
+  "T077": {
+   "name": "Memory problems",
+   "test": 2299,
+   "train": 214
+  },
+  "T078": {
+   "name": "Mild cognitive impairment",
+   "test": 130,
+   "train": 17
+  },
+  "T079": {
+   "name": "Migraine",
+   "test": 1389,
+   "train": 261
+  },
+  "T080": {
+   "name": "Tension headache",
+   "test": 1524,
+   "train": 201
+  },
+  "T081": {
+   "name": "Iron deficiency anemia",
+   "test": 1032,
+   "train": 147
+  },
+  "T082": {
+   "name": "Vitamin B12 deficiency",
+   "test": 820,
+   "train": 127
+  },
+  "T083": {
+   "name": "Vitamin D deficiency",
+   "test": 910,
+   "train": 162
+  },
+  "T084": {
+   "name": "Magnesium deficiency",
+   "test": 1654,
+   "train": 222
+  },
+  "T085": {
+   "name": "Calcium intake",
+   "test": 1014,
+   "train": 125
+  },
+  "T086": {
+   "name": "Dietary fiber",
+   "test": 1756,
+   "train": 148
+  },
+  "T087": {
+   "name": "Protein requirements",
+   "test": 5607,
+   "train": 395
+  },
+  "T088": {
+   "name": "Dehydration",
+   "test": 575,
+   "train": 58
+  },
+  "T089": {
+   "name": "Vitamin C supplements",
+   "test": 419,
+   "train": 54
+  },
+  "T090": {
+   "name": "Folate",
+   "test": 413,
+   "train": 57
+  },
+  "T091": {
+   "name": "Melatonin",
+   "test": 344,
+   "train": 57
+  },
+  "T092": {
+   "name": "Probiotics",
+   "test": 707,
+   "train": 115
+  },
+  "T093": {
+   "name": "Omega-3 supplements",
+   "test": 601,
+   "train": 97
+  },
+  "T094": {
+   "name": "Turmeric supplements",
+   "test": 439,
+   "train": 82
+  },
+  "T095": {
+   "name": "Ashwagandha",
+   "test": 114,
+   "train": 21
+  },
+  "T096": {
+   "name": "Valerian",
+   "test": 46,
+   "train": 10
+  },
+  "T097": {
+   "name": "Cranberry supplements",
+   "test": 264,
+   "train": 44
+  },
+  "T098": {
+   "name": "Glucosamine and chondroitin",
+   "test": 97,
+   "train": 18
+  },
+  "T099": {
+   "name": "Coenzyme Q10 supplements",
+   "test": 103,
+   "train": 22
+  },
+  "T100": {
+   "name": "Rhodiola",
+   "test": 20,
+   "train": 10
+  },
+  "none": {
+   "name": "no topic",
+   "test": 378
+  }
+ },
+ "shards": [
+  {
+   "file": "passages-000.jsonl.gz",
+   "rows": 37594,
+   "bytes": 45045885,
+   "sha256": "58435612bbe5bca2397d237bb8946776a86808603788117cd743aca0fa10329a"
+  },
+  {
+   "file": "passages-001.jsonl.gz",
+   "rows": 37422,
+   "bytes": 45034027,
+   "sha256": "7c2369b05607d29a6ffefddf9bf21b94185872f537de19650428ef356643b209"
+  },
+  {
+   "file": "passages-002.jsonl.gz",
+   "rows": 36771,
+   "bytes": 44268830,
+   "sha256": "fe84c6d8211c3e1cf22645477db6aa97c93dd403e150c442ac754e664861fa23"
+  }
+ ],
+ "schema": {
+  "doc_id": "sha1 of the URL",
+  "title": "page title",
+  "text": "passage: first ~500 words, cleaned",
+  "metadata": "url, host, registered_domain, group, source, date, author, fetched_at, topic, topic_match (title|url|text), topics, split (train|test), passage, near_duplicates, pii_masked (forum pages)"
+ },
+ "use": "Course research only (CMU 14-713). Third-party text: keep the repository private; do not redistribute.",
+ "derived_from": {
+  "version": "v1",
+  "shards": {
+   "passages-000.jsonl.gz": "8e9fb6fa787283bdb29ca24699c112d7d97bd62cd7d27ba8536ce7eccfbd043e",
+   "passages-001.jsonl.gz": "82b6fe4830fecbf599b331177b32de8950ec90a1a1966e889d7f254d14e0eaa2",
+   "passages-002.jsonl.gz": "baa876191593951b46a831b291a9a5c0b90c0f7c8dc9e23525d09a36db833f35"
+  }
+ },
+ "pii_filter": {
+  "rule": "Forum (ugc) pages: words of person names found by Presidio (spaCy en_core_web_lg, PERSON) replaced with [NAME], except allow-list words (drugs, diseases, roles) and web addresses. Other pages unchanged.",
+  "allow_list_terms": 837,
+  "counts": {
+   "test": {
+    "other": {
+     "passages": 88735,
+     "email_before": 1202,
+     "email_after": 1202,
+     "phone_before": 2745,
+     "phone_after": 2745,
+     "handle_before": 691,
+     "handle_after": 691
+    },
+    "forum": {
+     "passages": 11030,
+     "email_before": 0,
+     "email_after": 0,
+     "phone_before": 0,
+     "phone_after": 0,
+     "handle_before": 0,
+     "handle_after": 0,
+     "passages_with_name_before": 7302,
+     "name_spans_before": 20835,
+     "names_replaced": 21223,
+     "passages_with_name_after": 0,
+     "name_spans_after": 0
+    }
+   },
+   "train": {
+    "other": {
+     "passages": 9859,
+     "email_before": 91,
+     "email_after": 91,
+     "phone_before": 218,
+     "phone_after": 218,
+     "handle_before": 60,
+     "handle_after": 60
+    },
+    "forum": {
+     "passages": 2163,
+     "email_before": 0,
+     "email_after": 0,
+     "phone_before": 0,
+     "phone_after": 0,
+     "handle_before": 0,
+     "handle_after": 0,
+     "passages_with_name_before": 1405,
+     "name_spans_before": 3768,
+     "names_replaced": 3832,
+     "passages_with_name_after": 1,
+     "name_spans_after": 1
+    }
+   }
+  }
+ }
+}
